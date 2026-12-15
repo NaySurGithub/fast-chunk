@@ -1,17 +1,27 @@
-#include "windows_cli.h"
+#include "portable_cli.h"
 
 #include "bedrock_database.h"
 #include "bedrock_level.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#define CLI_TEXT(value) L##value
+#else
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#define CLI_TEXT(value) value
+#endif
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -19,53 +29,55 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fast_chunk {
 namespace {
 
 namespace fs = std::filesystem;
+using Argument = std::basic_string_view<fs::path::value_type>;
 
 struct NamedSetting {
-    std::wstring_view shortName;
-    std::wstring_view longName;
+    Argument shortName;
+    Argument longName;
     std::optional<std::string> WorldSettingsOverrides::* destination;
 };
 
 constexpr std::array settingsOptions{
-    NamedSetting{L"-m", L"--blockMappings", &WorldSettingsOverrides::blocks},
-    NamedSetting{L"-c", L"--converterSettings", &WorldSettingsOverrides::converter},
-    NamedSetting{L"-d", L"--dimensionMappings", &WorldSettingsOverrides::dimensions},
-    NamedSetting{L"-b", L"--biomeMappings", &WorldSettingsOverrides::biomes},
-    NamedSetting{L"-s", L"--worldSettings", &WorldSettingsOverrides::world},
-    NamedSetting{L"-p", L"--pruning", &WorldSettingsOverrides::pruning},
-    NamedSetting{L"-r", L"--dimensionRegistry", &WorldSettingsOverrides::customDimensions},
+    NamedSetting{CLI_TEXT("-m"), CLI_TEXT("--blockMappings"), &WorldSettingsOverrides::blocks},
+    NamedSetting{CLI_TEXT("-c"), CLI_TEXT("--converterSettings"), &WorldSettingsOverrides::converter},
+    NamedSetting{CLI_TEXT("-d"), CLI_TEXT("--dimensionMappings"), &WorldSettingsOverrides::dimensions},
+    NamedSetting{CLI_TEXT("-b"), CLI_TEXT("--biomeMappings"), &WorldSettingsOverrides::biomes},
+    NamedSetting{CLI_TEXT("-s"), CLI_TEXT("--worldSettings"), &WorldSettingsOverrides::world},
+    NamedSetting{CLI_TEXT("-p"), CLI_TEXT("--pruning"), &WorldSettingsOverrides::pruning},
+    NamedSetting{CLI_TEXT("-r"), CLI_TEXT("--dimensionRegistry"), &WorldSettingsOverrides::customDimensions},
 };
 
 struct Conversion {
     fs::path input;
     fs::path output;
-    std::wstring_view format;
-    std::array<std::wstring_view, settingsOptions.size()> settings;
+    Argument format;
+    std::array<Argument, settingsOptions.size()> settings;
 };
 
-std::optional<Conversion> parseConversion(int argc, wchar_t** argv) {
+std::optional<Conversion> parseConversion(int argc, fs::path::value_type** argv) {
     Conversion conversion;
     for (int i = 1; i < argc; ++i) {
-        const std::wstring_view argument(argv[i]);
-        const auto equals = argument.find(L'=');
+        const Argument argument(argv[i]);
+        const auto equals = argument.find(CLI_TEXT('='));
         const auto option = argument.substr(0, equals);
-        std::wstring_view value;
+        Argument value;
         if (equals != argument.npos) {
             value = argument.substr(equals + 1);
         } else if (i + 1 < argc) {
             value = argv[++i];
         }
-        if (value.empty() || value.starts_with(L"-")) return std::nullopt;
-        if ((option == L"-i" || option == L"--inputDirectory") && conversion.input.empty()) {
+        if (value.empty() || value.starts_with(CLI_TEXT("-"))) return std::nullopt;
+        if ((option == CLI_TEXT("-i") || option == CLI_TEXT("--inputDirectory")) && conversion.input.empty()) {
             conversion.input = value;
-        } else if ((option == L"-o" || option == L"--outputDirectory") && conversion.output.empty()) {
+        } else if ((option == CLI_TEXT("-o") || option == CLI_TEXT("--outputDirectory")) && conversion.output.empty()) {
             conversion.output = value;
-        } else if ((option == L"-f" || option == L"--outputFormat") && conversion.format.empty()) {
+        } else if ((option == CLI_TEXT("-f") || option == CLI_TEXT("--outputFormat")) && conversion.format.empty()) {
             conversion.format = value;
         } else {
             const auto setting = std::ranges::find_if(settingsOptions, [&](const auto& entry) {
@@ -81,9 +93,9 @@ std::optional<Conversion> parseConversion(int argc, wchar_t** argv) {
     return conversion;
 }
 
-std::string settingsJson(std::wstring_view option) {
-    const auto first = option.find_first_not_of(L" \t\r\n");
-    if (first != option.npos && option[first] == L'{') {
+std::string settingsJson(Argument option) {
+    const auto first = option.find_first_not_of(CLI_TEXT(" \t\r\n"));
+    if (first != option.npos && option[first] == CLI_TEXT('{')) {
         const auto encoded = fs::path(option).u8string();
         return {reinterpret_cast<const char*>(encoded.data()), encoded.size()};
     }
@@ -97,6 +109,7 @@ std::string settingsJson(std::wstring_view option) {
     return json;
 }
 
+#ifdef _WIN32
 fs::path executableDirectory() {
     std::wstring name(32768, L'\0');
     const auto length = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
@@ -145,9 +158,39 @@ int runCompatibilityEngine(const fs::path& executable, int argc, wchar_t** argv)
     return static_cast<int>(code);
 }
 
+#else
+fs::path executableDirectory() {
+#ifdef __APPLE__
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string path(size, '\0');
+    if (_NSGetExecutablePath(path.data(), &size) != 0) throw std::runtime_error("Cannot locate Fast-chunk");
+    path.resize(std::char_traits<char>::length(path.c_str()));
+    return fs::canonical(path).parent_path();
+#else
+    return fs::canonical("/proc/self/exe").parent_path();
+#endif
+}
+
+int runCompatibilityEngine(const fs::path& executable, int argc, char** argv) {
+    auto command = executable.string();
+    std::vector<char*> arguments;
+    arguments.reserve(argc + 1);
+    arguments.push_back(command.data());
+    for (int i = 1; i < argc; ++i) arguments.push_back(argv[i]);
+    arguments.push_back(nullptr);
+    execv(command.c_str(), arguments.data());
+    throw std::runtime_error("Cannot start the bundled Chunker engine");
+}
+#endif
+
 } // namespace
 
-int runWindowsCli(int argc, wchar_t** argv) {
+int runPortableCli(int argc, fs::path::value_type** argv) {
+    if (argc == 2 && Argument(argv[1]) == CLI_TEXT("--version")) {
+        std::cout << "Fast-chunk " << FAST_CHUNK_VERSION << '\n';
+        return 0;
+    }
     const auto directory = executableDirectory();
     if (const auto conversion = parseConversion(argc, argv)) {
         try {
@@ -172,7 +215,14 @@ int runWindowsCli(int argc, wchar_t** argv) {
             std::cerr << "Native conversion: " << error.what() << ". Starting the bundled Chunker engine.\n";
         }
     }
-    return runCompatibilityEngine(directory / "chunker-cli" / "chunker-cli.exe", argc, argv);
+#ifdef _WIN32
+    const auto executable = directory / "chunker-cli/chunker-cli.exe";
+#elif defined(__APPLE__)
+    const auto executable = directory / "chunker-cli.app/Contents/MacOS/chunker-cli";
+#else
+    const auto executable = directory / "chunker-cli/bin/chunker-cli";
+#endif
+    return runCompatibilityEngine(executable, argc, argv);
 }
 
 } // namespace fast_chunk

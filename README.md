@@ -233,13 +233,21 @@ mangrove slabs, preserving log axes, slab positions and liquid layers.
 The desktop conversion tests also compare missing identifier diagnostics with
 Chunker on the complete Java 1.12.2, 1.16.5, 1.19.4 and 1.20.5 worlds.
 
-### Windows releases
+### Portable CLI releases
 
-Extract the Windows x64 ZIP and run `fast-chunk.exe` with the usual Chunker
-arguments. The archive includes the required Java runtime.
+Download the ZIP for Windows x64 or the tar.gz archive for Linux x64 and
+macOS (Apple Silicon or Intel) from the
+[Fast-chunk releases](https://github.com/NaySurGithub/fast-chunk/releases).
+Extract the archive and run `fast-chunk.exe` on Windows or `./fast-chunk`
+on Linux and macOS with the usual Chunker arguments. The compatibility
+engine ships with its own Java runtime.
 
 ```powershell
 .\fast-chunk.exe -i "C:\Worlds\Java" -f BEDROCK_1_20_80 -o "C:\Worlds\Bedrock"
+```
+
+```sh
+./fast-chunk -i "/path/to/Java world" -f BEDROCK_1_20_80 -o "/path/to/Bedrock world"
 ```
 
 The launcher selects C++ for the bundled Java-to-Bedrock profiles. The native
@@ -308,9 +316,10 @@ bundled compatibility engine handles
 other directions, version pairs and settings, with the repository's memory and
 conversion improvements.
 
-The [Windows release workflow](.github/workflows/release.yml) packages the CLI
-without Electron and verifies native output using the pinned Chunker 1.22.1
-JAR and the generated release profiles. The archive includes all 3,953
+The [release workflow](.github/workflows/release.yml) packages the CLI
+without Electron and verifies native and bundled-runtime conversions on
+each target. The [CI workflow](.github/workflows/ci.yml) compares native
+output with the pinned Chunker 1.22.1 JAR. Each archive includes all 3,953
 profiles under `profiles/`, covering 67 Java sources and 59 Bedrock targets.
 After extraction, the profiles use about 929 MiB for terrain tables, 234 MiB
 for level rules, and 437 MiB for block state rules. The terrain and level tables

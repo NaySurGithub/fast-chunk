@@ -4,6 +4,7 @@
 #include "java_bedrock_terrain.h"
 #include "java_text.h"
 #include "world_version.h"
+#include "portable_cli.h"
 
 #include <miniz.h>
 
@@ -19,8 +20,6 @@
 #include <string_view>
 
 #ifdef _WIN32
-#include "windows_cli.h"
-
 #include <fcntl.h>
 #include <io.h>
 #endif
@@ -261,11 +260,10 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
     try {
-#ifdef _WIN32
-        if (argc == 1 || std::wstring_view(argv[1]).starts_with(L"-") || std::wstring_view(argv[1]) == L"messenger") {
-            return fast_chunk::runWindowsCli(argc, argv);
+        if (argc == 1 || fs::path(argv[1]).native().starts_with(fs::path("-").native()) ||
+            fs::path(argv[1]) == "messenger") {
+            return fast_chunk::runPortableCli(argc, argv);
         }
-#endif
         if (argc == 3 && fs::path(argv[1]) == "detect") {
             return fast_chunk::detectWorldVersion(argv[2], std::cout) ? 0 : 2;
         }

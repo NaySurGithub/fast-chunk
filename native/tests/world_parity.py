@@ -3726,7 +3726,7 @@ def main():
     parser.add_argument("--java", default="java")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--matrix", action="store_true", help="Run the expanded source and target version matrix")
-    mode.add_argument("--package-profiles", type=Path, help="Generate the verified profiles for the Windows release")
+    mode.add_argument("--package-profiles", type=Path, help="Generate the verified profiles for the portable releases")
     parser.add_argument("--profiles", type=Path, help="Use the packaged profiles in the version matrix")
     args = parser.parse_args()
     if args.profiles is not None and (not args.matrix or not args.profiles.is_dir()):

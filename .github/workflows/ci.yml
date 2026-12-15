@@ -1,0 +1,55 @@
+name: Fast-chunk CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-chunk-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Build and test the compatibility engine
+        if: runner.os == 'Linux'
+        run: ./gradlew :cli:build --console=plain
+
+      - name: Build the native converter
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S native -B native/build -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          else
+            cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+          fi
+          cmake --build native/build --config Release --parallel
+          cmake --install native/build --config Release --prefix native/build/package
+
+      - name: Compare native world conversion with Chunker 1.22.1
+        shell: bash
+        run: |
+          reference="$RUNNER_TEMP/chunker-cli-1.22.1.jar"
+          python native/tests/fetch_reference.py "$reference"
+          native="native/build/package/fast-chunk-native"
+          if [[ "$RUNNER_OS" == Windows ]]; then native="$native.exe"; fi
+          python -u native/tests/world_parity.py "$native" "$reference"
