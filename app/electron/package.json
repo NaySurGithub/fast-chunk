@@ -20,7 +20,7 @@
   "homepage": "https://github.com/HiveGamesOSS/Chunker",
   "license": "MIT",
   "devDependencies": {
-    "electron": "45.3.4",
+    "electron": "45.7.0",
     "electron-builder": "26.15.3",
     "git-last-commit": "^1.0.1",
     "jszip": "^3.10.1"
