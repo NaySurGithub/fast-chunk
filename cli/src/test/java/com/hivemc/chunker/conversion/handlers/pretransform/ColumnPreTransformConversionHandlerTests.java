@@ -270,6 +270,23 @@ public class ColumnPreTransformConversionHandlerTests {
                 () -> handler.convertColumn(new ChunkerColumn(new ChunkCoordPair(0, 0))));
     }
 
+    @Test
+    public void testDuplicateTrackingHandlesNegativeCoordinatesAndFlushedRegions() {
+        RegionCoordPair westRegion = new RegionCoordPair(-1, 0);
+        RegionCoordPair eastRegion = new RegionCoordPair(0, 0);
+        ColumnPreTransformConversionHandler handler =
+                createHandler(new RecordingHandler(), Set.of(westRegion, eastRegion));
+        ChunkCoordPair west = westRegion.getChunk(3, 5);
+        ChunkCoordPair east = eastRegion.getChunk(3, 5);
+        handler.convertColumn(new ChunkerColumn(west));
+        handler.convertColumn(new ChunkerColumn(east));
+        assertThrows(IllegalArgumentException.class, () -> handler.convertColumn(new ChunkerColumn(west)));
+
+        handler.flushRegion(westRegion);
+        assertThrows(IllegalArgumentException.class, () -> handler.convertColumn(new ChunkerColumn(west)));
+        handler.flushRegion(eastRegion);
+    }
+
     private static void assertCrossRegionNeighbours(boolean flushRightFirst) {
         RegionCoordPair leftRegion = new RegionCoordPair(0, 0);
         RegionCoordPair rightRegion = new RegionCoordPair(1, 0);

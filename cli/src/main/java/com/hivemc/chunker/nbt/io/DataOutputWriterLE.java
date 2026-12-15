@@ -2,6 +2,9 @@ package com.hivemc.chunker.nbt.io;
 
 import java.io.DataOutput;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 
 /**
  * Implements a DataOutput based writer which encodes using little endian.
@@ -15,8 +18,7 @@ class DataOutputWriterLE implements Writer {
 
     @Override
     public void writeShort(short value) throws IOException {
-        dataOutput.writeByte((value));
-        dataOutput.writeByte((value >> 8));
+        dataOutput.writeShort(Short.reverseBytes(value));
     }
 
     @Override
@@ -36,10 +38,29 @@ class DataOutputWriterLE implements Writer {
 
     @Override
     public void writeInt(int value) throws IOException {
-        dataOutput.writeByte((value));
-        dataOutput.writeByte((value >> 8));
-        dataOutput.writeByte((value >> 16));
-        dataOutput.writeByte((value >> 24));
+        dataOutput.writeInt(Integer.reverseBytes(value));
+    }
+
+    @Override
+    public void writeInts(int[] values) throws IOException {
+        if (values.length < 16) {
+            Writer.super.writeInts(values);
+            return;
+        }
+
+        ByteBuffer bytes = NumericArrayBuffer.acquire(ByteOrder.LITTLE_ENDIAN);
+        try {
+            IntBuffer integers = bytes.asIntBuffer();
+            for (int offset = 0; offset < values.length;) {
+                int count = Math.min(integers.capacity(), values.length - offset);
+                integers.clear();
+                integers.put(values, offset, count);
+                dataOutput.write(bytes.array(), 0, count * Integer.BYTES);
+                offset += count;
+            }
+        } finally {
+            NumericArrayBuffer.release(bytes);
+        }
     }
 
     @Override
@@ -51,14 +72,7 @@ class DataOutputWriterLE implements Writer {
 
     @Override
     public void writeLong(long value) throws IOException {
-        dataOutput.writeByte((int) (value));
-        dataOutput.writeByte((int) (value >> 8));
-        dataOutput.writeByte((int) (value >> 16));
-        dataOutput.writeByte((int) (value >> 24));
-        dataOutput.writeByte((int) (value >> 32));
-        dataOutput.writeByte((int) (value >> 40));
-        dataOutput.writeByte((int) (value >> 48));
-        dataOutput.writeByte((int) (value >> 56));
+        dataOutput.writeLong(Long.reverseBytes(value));
     }
 
     @Override

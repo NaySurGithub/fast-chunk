@@ -8,13 +8,12 @@ import com.hivemc.chunker.conversion.intermediate.column.chunk.RegionCoordPair;
 import com.hivemc.chunker.conversion.intermediate.world.ChunkerWorld;
 import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -36,7 +35,7 @@ public class ColumnPreTransformConversionHandler implements ColumnConversionHand
     private final Map<RegionCoordPair, Map<ChunkCoordPair, ColumnData>> pending = new Object2ReferenceOpenHashMap<>();
     private final Set<RegionCoordPair> incompleteRegions = new ObjectOpenHashSet<>();
     private final Set<RegionCoordPair> flushedRegions = new ObjectOpenHashSet<>();
-    private final LongSet processedColumns = new LongOpenHashSet();
+    private final Map<RegionCoordPair, BitSet> processedColumns = new Object2ReferenceOpenHashMap<>();
     private final ArrayDeque<ColumnData> readyToTransform = new ArrayDeque<>();
 
     /**
@@ -54,10 +53,18 @@ public class ColumnPreTransformConversionHandler implements ColumnConversionHand
     public void convertColumn(ChunkerColumn column) {
         synchronized (this) {
             ChunkCoordPair position = column.getPosition();
-            Preconditions.checkArgument(processedColumns.add(position.toLong()), "Duplicate chunk processed, unable to solve.");
+            RegionCoordPair region = position.getRegion();
+            Preconditions.checkArgument(!flushedRegions.contains(region), "Chunk arrived after its region was flushed.");
+
+            // 1,024 possible columns per region. The bitmap can be dropped as soon
+            // as that region is flushed because no more columns can arrive for it.
+            BitSet seen = processedColumns.computeIfAbsent(region, ignored -> new BitSet(1024));
+            int localIndex = ((position.chunkX() & 31) << 5) | (position.chunkZ() & 31);
+            Preconditions.checkArgument(!seen.get(localIndex), "Duplicate chunk processed, unable to solve.");
+            seen.set(localIndex);
 
             ColumnData columnData = new ColumnData(column);
-            pending.computeIfAbsent(position.getRegion(), ignored -> new Object2ReferenceOpenHashMap<>())
+            pending.computeIfAbsent(region, ignored -> new Object2ReferenceOpenHashMap<>())
                     .put(position, columnData);
 
             for (Edge edge : Edge.ALL_EDGES) {
@@ -181,6 +188,7 @@ public class ColumnPreTransformConversionHandler implements ColumnConversionHand
         if (!incompleteRegions.contains(regionPosition)
                 && !pending.containsKey(regionPosition)
                 && flushedRegions.add(regionPosition)) {
+            processedColumns.remove(regionPosition);
             delegate.flushRegion(regionPosition);
         }
     }

@@ -9,14 +9,11 @@ import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import com.hivemc.chunker.nbt.tags.TagWithName;
 import com.hivemc.chunker.nbt.tags.array.ByteArrayTag;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
-import com.hivemc.chunker.scheduling.task.Task;
-import com.hivemc.chunker.scheduling.task.TaskWeight;
 import com.hivemc.chunker.util.ByteUtil;
 import com.hivemc.chunker.util.LegacyIdentifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -64,36 +61,20 @@ public class JavaChunkWriter {
         CompoundTag output = new CompoundTag(4);
         output.put("Y", chunkerChunk.getY());
 
-        // Create an output array to handle asynchronous results
-        List<TagWithName<?>> outputs = Collections.synchronizedList(new ArrayList<>(3));
-
-        // Create the tasks
-        List<Task<Void>> tasks = createChunkTasks(chunkerChunk, outputs);
-
-        // Combine all the data into the compound tag
-        Task.join(tasks).then("Combining Chunk NBT", TaskWeight.LOW, () -> {
-            for (TagWithName<?> tag : outputs) {
-                if (tag == null) continue;
-                output.put(tag.name(), tag.tag());
-            }
-        });
-
-        // Return the tag (filled async)
+        List<TagWithName<?>> tags = new ArrayList<>(4);
+        writeChunkTags(chunkerChunk, tags);
+        for (TagWithName<?> tag : tags) {
+            if (tag != null) output.put(tag.name(), tag.tag());
+        }
         return output;
     }
 
     /**
-     * Create the tasks for writing the chunk.
-     *
-     * @param chunkerChunk the chunk being written.
-     * @param outputs      the output list for NBT which is combined.
-     * @return a list of tasks which have been created.
+     * Write the tags for one section. The column task owns its output so no synchronization is needed.
      */
-    protected List<Task<Void>> createChunkTasks(ChunkerChunk chunkerChunk, List<TagWithName<?>> outputs) {
-        List<Task<Void>> tasks = new ArrayList<>(2);
-        tasks.add(Task.async("Writing Block Palette", TaskWeight.HIGH, () -> writeBlockPalette(chunkerChunk, outputs)));
-        tasks.add(Task.async("Writing Light Data", TaskWeight.MEDIUM, () -> writeLightData(chunkerChunk, outputs)));
-        return tasks;
+    protected void writeChunkTags(ChunkerChunk chunk, List<TagWithName<?>> output) {
+        writeBlockPalette(chunk, output);
+        writeLightData(chunk, output);
     }
 
     /**
@@ -156,21 +137,13 @@ public class JavaChunkWriter {
      * @param output the output list for writing NBT tags.
      */
     protected void writeLightData(ChunkerChunk chunk, List<TagWithName<?>> output) {
-        if (chunk.getBlockLight() != null) {
-            byte[] blockLightArray = ByteUtil.convertToNibbleArray(chunk.getBlockLight());
-            output.add(new TagWithName<>("BlockLight", new ByteArrayTag(blockLightArray)));
-        } else {
-            output.add(new TagWithName<>("BlockLight", new ByteArrayTag(EMPTY_LIGHT_ARRAY)));
-        }
+        byte[] blockLight = chunk.getPackedBlockLight();
+        output.add(new TagWithName<>("BlockLight", new ByteArrayTag(blockLight == null ? EMPTY_LIGHT_ARRAY : blockLight)));
 
         // SkyLight is not in the nether
         if (dimension != Dimension.NETHER) {
-            if (chunk.getSkyLight() != null) {
-                byte[] skyLightArray = ByteUtil.convertToNibbleArray(chunk.getSkyLight());
-                output.add(new TagWithName<>("SkyLight", new ByteArrayTag(skyLightArray)));
-            } else {
-                output.add(new TagWithName<>("SkyLight", new ByteArrayTag(EMPTY_LIGHT_ARRAY)));
-            }
+            byte[] skyLight = chunk.getPackedSkyLight();
+            output.add(new TagWithName<>("SkyLight", new ByteArrayTag(skyLight == null ? EMPTY_LIGHT_ARRAY : skyLight)));
         }
     }
 }

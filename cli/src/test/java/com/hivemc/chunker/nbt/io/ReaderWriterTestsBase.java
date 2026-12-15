@@ -144,6 +144,35 @@ public abstract class ReaderWriterTestsBase {
         assertEncodeDecodeEqual(input, Writer::writeLong, Reader::readLong, getWriter(), getReader());
     }
 
+    @Test
+    public void testBulkNumericEncodingMatchesScalarBytes() throws Exception {
+        int[] ints = new int[2051];
+        long[] longs = new long[2051];
+        for (int i = 0; i < ints.length; i++) {
+            ints[i] = i * 0x1234567;
+            longs[i] = i * 0x123456789ABCDEFL;
+        }
+
+        ByteArrayOutputStream scalarBytes = new ByteArrayOutputStream();
+        Writer scalar = getWriter().apply(new DataOutputStream(scalarBytes));
+        for (int value : ints) scalar.writeInt(value);
+        for (long value : longs) scalar.writeLong(value);
+
+        ByteArrayOutputStream bulkBytes = new ByteArrayOutputStream();
+        Writer bulk = getWriter().apply(new DataOutputStream(bulkBytes));
+        bulk.writeInts(ints);
+        bulk.writeLongs(longs);
+        assertArrayEquals(scalarBytes.toByteArray(), bulkBytes.toByteArray());
+
+        Reader reader = getReader().apply(new DataInputStream(new ByteArrayInputStream(bulkBytes.toByteArray())));
+        int[] decodedInts = new int[ints.length];
+        for (int i = 0; i < decodedInts.length; i++) decodedInts[i] = reader.readInt();
+        long[] decodedLongs = new long[longs.length];
+        reader.readLongs(decodedLongs);
+        assertArrayEquals(ints, decodedInts);
+        assertArrayEquals(longs, decodedLongs);
+    }
+
     @ParameterizedTest
     @ValueSource(floats = {Float.MAX_VALUE, Float.MIN_VALUE, Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, 0f, 1.23f, 1337f, -1337f})
     public void testFloatEncode(float input) throws Exception {

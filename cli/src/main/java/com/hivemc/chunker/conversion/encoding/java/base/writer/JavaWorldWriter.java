@@ -18,12 +18,15 @@ import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.Deflater;
 
 /**
  * A writer for Java worlds.
  */
 public class JavaWorldWriter implements WorldWriter {
     public static final int OVERSIZED_THRESHOLD = 4096 * 256;
+    private static final ThreadLocal<Deflater> CHUNK_DEFLATER =
+            ThreadLocal.withInitial(() -> new Deflater(Deflater.BEST_SPEED));
     protected final File outputFolder;
     protected final Converter converter;
     protected final JavaResolvers resolvers;
@@ -115,7 +118,7 @@ public class JavaWorldWriter implements WorldWriter {
         // TODO: Close MCA files on crash to prevent holding resources
 
         // Convert the chunk to zlib bytes
-        byte[] bytes = Tag.writeZLibJavaNBT(chunkData);
+        byte[] bytes = Tag.writeZLibJavaNBT(chunkData, CHUNK_DEFLATER.get());
         long columnLookupOffset = ((chunkCoordPair.chunkX() & 31) + ((chunkCoordPair.chunkZ() & 31) << 5)) << 2;
 
         // Check whether an oversized file should be used

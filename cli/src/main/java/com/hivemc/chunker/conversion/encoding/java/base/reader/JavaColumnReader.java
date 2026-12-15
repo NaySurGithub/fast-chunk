@@ -265,9 +265,6 @@ public class JavaColumnReader implements ColumnReader {
             }
         }
 
-        // Create a list of the tasks
-        List<Task<ChunkerChunk>> tasks = new ArrayList<>(sections.size());
-
         // Loop through each chunk in the column
         for (CompoundTag section : sections) {
             Tag<?> tag = section.get("Y");
@@ -284,21 +281,10 @@ public class JavaColumnReader implements ColumnReader {
                 throw new IllegalArgumentException("Invalid Section Y NBT Tag: " + tag);
             }
 
-            // Create the chunk and add it to the column
             ChunkerChunk chunk = new ChunkerChunk(y);
-
-            // Start the task
-            tasks.add(Task.async("Creating Chunk Reader", TaskWeight.LOW, () -> createChunkReader(column, chunk))
-                    .thenConsume("Reading Chunk", TaskWeight.HIGHER, (chunkReader) -> chunkReader.readChunk(section))
-                    .then(chunk));
+            createChunkReader(column, chunk).readChunk(section);
+            column.getChunks().put(y, chunk);
         }
-
-        // Set the chunks on the column when they're done
-        Task.join(tasks).thenConsume("Adding chunks to column", TaskWeight.LOW, (chunks) -> {
-            for (ChunkerChunk chunk : chunks) {
-                column.getChunks().put(chunk.getY(), chunk);
-            }
-        });
     }
 
     /**

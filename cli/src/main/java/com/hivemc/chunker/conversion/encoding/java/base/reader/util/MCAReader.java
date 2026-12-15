@@ -76,6 +76,19 @@ public class MCAReader implements AutoCloseable {
      * @throws IOException if it failed to read the .mca file.
      */
     public Task<CompoundTag> readColumn(ChunkCoordPair columnCoordPair, int offset) throws IOException {
+        CompressedColumn column = readCompressedColumn(columnCoordPair, offset);
+        return Task.async(
+                "Decompressing column data",
+                TaskWeight.HIGH,
+                () -> decompressColumn(columnCoordPair, column)
+        );
+    }
+
+    /**
+     * Read the compressed data for a column. The seek and read share a lock, but decompression
+     * can happen on a worker without holding the region file lock.
+     */
+    public synchronized CompressedColumn readCompressedColumn(ChunkCoordPair columnCoordPair, int offset) throws IOException {
         // Seek to the location of the column (4096 sized chunks)
         randomAccessFile.seek(offset * 4096L);
 
@@ -97,12 +110,14 @@ public class MCAReader implements AutoCloseable {
             reader.readBytes(compressedColumn);
         }
 
-        // Make a task to do the decompression, this is allowed async as we don't need to do any more sync operations
-        return Task.async(
-                "Decompressing column data",
-                TaskWeight.HIGH,
-                () -> decompressColumn(columnCoordPair, compressionType, compressedColumn)
-        );
+        return new CompressedColumn(compressionType, compressedColumn);
+    }
+
+    public CompoundTag decompressColumn(ChunkCoordPair position, CompressedColumn column) throws IOException {
+        return decompressColumn(position, column.compression(), column.data());
+    }
+
+    public record CompressedColumn(byte compression, byte[] data) {
     }
 
     /**

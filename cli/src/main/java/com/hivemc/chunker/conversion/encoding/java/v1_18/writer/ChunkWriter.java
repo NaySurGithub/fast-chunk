@@ -17,8 +17,6 @@ import com.hivemc.chunker.nbt.tags.array.LongArrayTag;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
 import com.hivemc.chunker.nbt.tags.collection.ListTag;
 import com.hivemc.chunker.nbt.tags.primitive.StringTag;
-import com.hivemc.chunker.scheduling.task.Task;
-import com.hivemc.chunker.scheduling.task.TaskWeight;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,10 +28,9 @@ public class ChunkWriter extends com.hivemc.chunker.conversion.encoding.java.v1_
     }
 
     @Override
-    protected List<Task<Void>> createChunkTasks(ChunkerChunk chunkerChunk, List<TagWithName<?>> outputs) {
-        List<Task<Void>> tasks = super.createChunkTasks(chunkerChunk, outputs);
-        tasks.add(Task.async("Writing Biomes", TaskWeight.MEDIUM, () -> writeBiomes(chunkerChunk, outputs)));
-        return tasks;
+    protected void writeChunkTags(ChunkerChunk chunk, List<TagWithName<?>> output) {
+        super.writeChunkTags(chunk, output);
+        writeBiomes(chunk, output);
     }
 
     @Override

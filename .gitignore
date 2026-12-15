@@ -37,3 +37,6 @@ build/
 
 # Testing
 output/
+
+# Native parity test bytecode
+__pycache__/

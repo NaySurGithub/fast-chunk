@@ -133,6 +133,24 @@ public interface Writer {
     void writeInt(int value) throws IOException;
 
     /**
+     * Write integers without a length prefix, using the same encoding as repeated calls to writeInt.
+     */
+    default void writeInts(int[] values) throws IOException {
+        for (int value : values) {
+            writeInt(value);
+        }
+    }
+
+    /**
+     * Write longs without a length prefix, using the same encoding as repeated calls to writeLong.
+     */
+    default void writeLongs(long[] values) throws IOException {
+        for (long value : values) {
+            writeLong(value);
+        }
+    }
+
+    /**
      * Write an unsigned 3-byte int to the buffer.
      *
      * @param value the value to write to the buffer.

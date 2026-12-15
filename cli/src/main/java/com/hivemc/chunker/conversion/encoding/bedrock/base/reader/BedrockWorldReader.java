@@ -1,6 +1,7 @@
 package com.hivemc.chunker.conversion.encoding.bedrock.base.reader;
 
 import com.hivemc.chunker.conversion.encoding.base.Converter;
+import com.hivemc.chunker.conversion.encoding.base.reader.RegionBatchReader;
 import com.hivemc.chunker.conversion.encoding.base.reader.WorldReader;
 import com.hivemc.chunker.conversion.encoding.bedrock.base.resolver.BedrockResolvers;
 import com.hivemc.chunker.conversion.handlers.ColumnConversionHandler;
@@ -15,7 +16,6 @@ import com.hivemc.chunker.scheduling.task.TaskWeight;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.iq80.leveldb.DB;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -26,10 +26,8 @@ import java.util.Set;
  * A reader for Bedrock dimensions.
  */
 public class BedrockWorldReader implements WorldReader {
-    public static final int MAX_IN_FLIGHT_REGIONS = 4;
-    public static final Comparator<RegionCoordPair> REGION_ORDER = Comparator
-            .comparingInt(RegionCoordPair::regionX)
-            .thenComparingInt(RegionCoordPair::regionZ);
+    public static final int MAX_IN_FLIGHT_REGIONS = RegionBatchReader.MAX_IN_FLIGHT_REGIONS;
+    public static final Comparator<RegionCoordPair> REGION_ORDER = RegionBatchReader.REGION_ORDER;
     protected final BedrockResolvers resolvers;
     protected final Converter converter;
     protected final Map<RegionCoordPair, Set<ChunkCoordPair>> presentRegions;
@@ -110,58 +108,19 @@ public class BedrockWorldReader implements WorldReader {
     protected void scheduleNextRegionBatch(Iterator<RegionCoordPair> orderedRegions,
                                            Map<RegionCoordPair, Set<ChunkCoordPair>> regions,
                                            ColumnConversionHandler columnConversionHandler) {
-        List<Task<Void>> batch = new ArrayList<>(maxInFlightRegions);
-        while (orderedRegions.hasNext() && batch.size() < maxInFlightRegions) {
-            RegionCoordPair region = orderedRegions.next();
+        RegionBatchReader.schedule(orderedRegions, regions.size(), maxInFlightRegions, region -> {
             Set<ChunkCoordPair> columns = regions.remove(region);
-            if (columns == null || !converter.shouldProcessRegion(dimension, region)) continue;
+            if (columns == null || !converter.shouldProcessRegion(dimension, region)) return null;
 
-            batch.add(Task.async("Reading region", TaskWeight.NORMAL,
+            return Task.async("Reading region", TaskWeight.NORMAL,
                             () -> readRegion(region, columns, columnConversionHandler))
                     .then("Region - Flushing", TaskWeight.MEDIUM,
-                            () -> columnConversionHandler.flushRegion(region)));
-        }
-
-        if (orderedRegions.hasNext()) {
-            // Reserve the same reading/flushing weight for every region still waiting to be scheduled.
-            int remainingWeight = Math.toIntExact((long) regions.size()
-                    * (TaskWeight.NORMAL.getWeight() + TaskWeight.MEDIUM.getWeight()));
-            Task.join(batch).then("Scheduling next region batch", new TaskWeight(remainingWeight),
-                    () -> scheduleNextRegionBatch(orderedRegions, regions, columnConversionHandler));
-        }
+                            () -> columnConversionHandler.flushRegion(region));
+        });
     }
 
-    /**
-     * Order regions as a breadth-first walk over each connected component. This keeps the boundary between processed
-     * and unprocessed regions compact, which limits the number of full columns retained for neighbour pre-transforms.
-     */
     protected static List<RegionCoordPair> orderRegions(Set<RegionCoordPair> regions) {
-        List<RegionCoordPair> seeds = new ArrayList<>(regions);
-        seeds.sort(REGION_ORDER);
-
-        Set<RegionCoordPair> remaining = new ObjectOpenHashSet<>(regions);
-        List<RegionCoordPair> ordered = new ArrayList<>(regions.size());
-
-        for (RegionCoordPair seed : seeds) {
-            if (!remaining.remove(seed)) continue;
-            int next = ordered.size();
-            ordered.add(seed);
-
-            while (next < ordered.size()) {
-                RegionCoordPair current = ordered.get(next++);
-
-                for (int offsetZ = -1; offsetZ <= 1; offsetZ++) {
-                    for (int offsetX = -1; offsetX <= 1; offsetX++) {
-                        if (offsetX == 0 && offsetZ == 0) continue;
-
-                        RegionCoordPair neighbor = new RegionCoordPair(current.regionX() + offsetX, current.regionZ() + offsetZ);
-                        if (remaining.remove(neighbor)) ordered.add(neighbor);
-                    }
-                }
-            }
-        }
-
-        return ordered;
+        return RegionBatchReader.orderRegions(regions);
     }
 
     /**
@@ -171,11 +130,11 @@ public class BedrockWorldReader implements WorldReader {
      * @param columnConversionHandler the handler to submit the columns to.
      */
     public void readRegion(RegionCoordPair region, Set<ChunkCoordPair> columns, ColumnConversionHandler columnConversionHandler) {
-        for (ChunkCoordPair chunkCoordPair : columns) {
-            if (!converter.shouldProcessColumn(dimension, chunkCoordPair)) continue;
-            Task.async("Creating Column Reader", TaskWeight.LOW, () -> createColumnReader(chunkCoordPair))
-                    .thenConsume("Reading Column", TaskWeight.HIGHER, (columnReader) -> columnReader.readColumn(columnConversionHandler));
-        }
+        RegionBatchReader.scheduleColumns(columns.iterator(), columns.size(), position -> {
+            if (converter.shouldProcessColumn(dimension, position)) {
+                createColumnReader(position).readColumn(columnConversionHandler);
+            }
+        });
     }
 
     /**

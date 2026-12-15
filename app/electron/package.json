@@ -8,8 +8,12 @@
   "scripts": {
     "start": "node src/hook/pre-build.js && electron .",
     "package": "node src/hook/pre-build.js && electron-builder --dir",
-    "publish": "node src/hook/pre-build.js && electron-builder",
-    "test": "node --test"
+    "publish": "npm run build:native && node src/hook/pre-build.js && electron-builder",
+    "test": "node --test",
+    "build:native": "cmake -S ../../native -B ../../native/build -DCMAKE_BUILD_TYPE=Release && cmake --build ../../native/build --config Release && cmake --install ../../native/build --config Release --prefix ../../native/build/package",
+    "prestart": "npm run build:native",
+    "prepackage": "npm run build:native",
+    "pretest": "npm run build:native"
   },
   "keywords": [],
   "author": "Hive Games Limited <chunker-public@hivemc.com>",
@@ -18,12 +22,13 @@
   "devDependencies": {
     "electron": "45.3.4",
     "electron-builder": "26.15.3",
-    "git-last-commit": "^1.0.1"
+    "git-last-commit": "^1.0.1",
+    "jszip": "^3.10.1"
   },
   "build": {
     "npmRebuild": false,
-    "productName": "Chunker",
-    "appId": "app.Chunker",
+    "productName": "Fast-chunk",
+    "appId": "app.fastchunk",
     "icon": "../ui/build/favicon.png",
     "win": {
       "target": [
@@ -50,6 +55,23 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "../../native/build/package",
+        "to": "native",
+        "filter": [
+          "fast-chunk-native",
+          "fast-chunk-native.exe",
+          "LICENSE-miniz.txt",
+          "LICENSE-lz4.txt",
+          "LICENSE-leveldb.txt",
+          "LICENSE-zlib.txt",
+          "profiles/**/*"
+        ]
+      },
+      {
+        "from": "../../LICENSE",
+        "to": "LICENSE-Chunker.txt"
       }
     ],
     "files": [
@@ -64,11 +86,9 @@
     ]
   },
   "dependencies": {
-    "archiver": "^8.0.0",
     "electron-dl": "^4.0.0",
     "electron-log": "^5.4.4",
     "fs-extra": "^11.4.1",
-    "jszip": "^3.10.1",
     "tar-stream": "^3.2.1"
   },
   "optionalDependencies": {

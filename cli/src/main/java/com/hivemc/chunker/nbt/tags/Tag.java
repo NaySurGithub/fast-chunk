@@ -145,17 +145,28 @@ public abstract class Tag<T> {
      * @throws IOException if it failed to write the file or compound.
      */
     public static byte[] writeZLibJavaNBT(CompoundTag root) throws IOException {
-        try (ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream(1024)) {
-            try (DeflaterOutputStream deflaterOutputStream = new DeflaterOutputStream(byteArrayOutputStream, new Deflater(Deflater.BEST_SPEED));
-                 BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(deflaterOutputStream);
-                 DataOutputStream writerStream = new DataOutputStream(bufferedOutputStream)) {
-                // Encode
-                Tag.encodeNamed(Writer.toJavaWriter(writerStream), "", root);
-            }
-
-            // Return byte array
-            return byteArrayOutputStream.toByteArray();
+        Deflater deflater = new Deflater(Deflater.BEST_SPEED);
+        try {
+            return writeZLibJavaNBT(root, deflater);
+        } finally {
+            deflater.end();
         }
+    }
+
+    /**
+     * Write ZLIB NBT with a caller-owned compressor. The compressor is reset after every use
+     * so a conversion worker can reuse its native compression buffers for the next chunk.
+     */
+    public static byte[] writeZLibJavaNBT(CompoundTag root, Deflater deflater) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(1024);
+        try (DeflaterOutputStream compressed = new DeflaterOutputStream(bytes, deflater);
+             BufferedOutputStream buffered = new BufferedOutputStream(compressed);
+             DataOutputStream writer = new DataOutputStream(buffered)) {
+            Tag.encodeNamed(Writer.toJavaWriter(writer), "", root);
+        } finally {
+            deflater.reset();
+        }
+        return bytes.toByteArray();
     }
 
     /**
@@ -187,12 +198,14 @@ public abstract class Tag<T> {
      * @throws IOException if it failed to write the file or compound.
      */
     public static void writeZLibJavaNBT(File file, CompoundTag root) throws IOException {
+        Deflater deflater = new Deflater(Deflater.BEST_SPEED);
         try (FileOutputStream fileOutputStream = new FileOutputStream(file);
-             DeflaterOutputStream deflaterOutputStream = new DeflaterOutputStream(fileOutputStream, new Deflater(Deflater.BEST_SPEED));
+             DeflaterOutputStream deflaterOutputStream = new DeflaterOutputStream(fileOutputStream, deflater);
              BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(deflaterOutputStream);
              DataOutputStream writerStream = new DataOutputStream(bufferedOutputStream)) {
-            // Encode
             Tag.encodeNamed(Writer.toJavaWriter(writerStream), "", root);
+        } finally {
+            deflater.end();
         }
     }
 

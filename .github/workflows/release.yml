@@ -1,364 +1,151 @@
-name: Publish Draft Release
+name: Release Fast-chunk for Windows
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version (e.g. 1.0.0)'
-        required: true
-        type: string
-      publish_maven:
-        description: 'Publish to Maven (GitHub Packages)'
-        required: false
-        default: true
-        type: boolean
+  push:
+    tags: ['v*.*.*']
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: fast-chunk-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build_test_linux:
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            gradle-args: 'build'
-          - os: ubuntu-24.04-arm
-            gradle-args: 'build -x test'
-    runs-on: ${{ matrix.os }}
+  package:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v7
         with:
           lfs: true
           submodules: recursive
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v6
+      - uses: actions/setup-java@v6
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v4
+      - name: Determine package version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -notmatch '^v\d+\.\d+\.\d+$') {
+              throw "Expected a stable version tag such as v1.0.0."
+            }
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $version = 'snapshot'
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
 
-      - name: Mark Gradle as Executable
-        run: chmod +x gradlew
+      - name: Build the native converter
+        run: |
+          cmake -S native -B native/build -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build native/build --config Release --parallel
+          cmake --install native/build --config Release --prefix native/build/package
 
-      - name: Build with Gradle Wrapper
-        run: ./gradlew ${{ matrix.gradle-args }}
+      - name: Bundle the optimized Chunker engine and its runtime
+        run: .\gradlew.bat :cli:jpackage -x :cli:test --console=plain
 
-      - name: Publish to GitHub packages
-        if: matrix.os == 'ubuntu-latest' && github.event.inputs.publish_maven == 'true'
-        run: ./gradlew publish
+      - name: Fetch the reference Chunker release
+        id: reference
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'chunker-cli-1.22.1.jar'
+          $url = 'https://github.com/HiveGamesOSS/Chunker/releases/download/1.22.1/chunker-cli-1.22.1.jar'
+          Invoke-WebRequest -Uri $url -OutFile $path
+          $expected = '298d90e76042787fca2ff67aafe56fbfedac70a9bc1d2b5ba6381c6127feb0cc'
+          if ((Get-FileHash $path -Algorithm SHA256).Hash -ne $expected) {
+            throw 'The downloaded Chunker reference JAR does not match the pinned digest.'
+          }
+          "jar=$path" >> $env:GITHUB_OUTPUT
+
+      - name: Generate the native conversion tables
+        shell: pwsh
         env:
-          MAVEN_DEPLOY_URL: "https://maven.pkg.github.com/${{github.repository}}"
-          MAVEN_DEPLOY_USERNAME: ${{ github.actor }}
-          MAVEN_DEPLOY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          REFERENCE_JAR: ${{ steps.reference.outputs.jar }}
+        run: |
+          python native/tests/world_parity.py native/build/package/fast-chunk-native.exe $env:REFERENCE_JAR --package-profiles native/build/package/profiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload CLI Jar
-        uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest'
+      - name: Verify native parity and the bundled engine
+        shell: pwsh
+        env:
+          REFERENCE_JAR: ${{ steps.reference.outputs.jar }}
+        run: |
+          python native/tests/world_parity.py native/build/package/fast-chunk-native.exe $env:REFERENCE_JAR --matrix --profiles native/build/package/profiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cli/build/libs/packaged/chunker-cli/chunker-cli.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $smokeWorld = Join-Path $env:RUNNER_TEMP 'native launcher input'
+          $smokeOutput = Join-Path $env:RUNNER_TEMP 'native launcher output'
+          Expand-Archive cli/src/test/resources/integration/worlds/JAVA_1_12_2.zip -DestinationPath $smokeWorld
+          & native/build/package/fast-chunk-native.exe -i $smokeWorld -f BEDROCK_1_20_80 -o $smokeOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$smokeOutput/db/CURRENT")) { throw 'The launcher did not create a Bedrock world.' }
+
+      - name: Create the portable Windows archive
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $stage = New-Item -ItemType Directory -Path build/release-windows
+          Copy-Item native/build/package/* $stage.FullName -Recurse
+          Copy-Item cli/build/libs/packaged/chunker-cli $stage.FullName -Recurse
+          Rename-Item "$($stage.FullName)/fast-chunk-native.exe" "fast-chunk.exe"
+          & "$($stage.FullName)/fast-chunk.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bedrockInput = Join-Path $env:RUNNER_TEMP 'compatibility engine input'
+          $javaOutput = Join-Path $env:RUNNER_TEMP 'compatibility engine output'
+          Expand-Archive cli/src/test/resources/integration/worlds/BEDROCK_R12.zip -DestinationPath $bedrockInput
+          $savedJavaHome = $env:JAVA_HOME
+          $savedPath = $env:Path
+          try {
+            $env:JAVA_HOME = $null
+            $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+            & "$($stage.FullName)/fast-chunk.exe" -i $bedrockInput -f JAVA_1_19_4 -o $javaOutput
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            $env:JAVA_HOME = $savedJavaHome
+            $env:Path = $savedPath
+          }
+          if (-not (Test-Path "$javaOutput/level.dat")) { throw 'The bundled engine did not create a Java world.' }
+          Copy-Item README.md $stage.FullName
+          Copy-Item LICENSE "$($stage.FullName)/LICENSE-Chunker.txt"
+          New-Item -ItemType Directory -Path build/artifacts | Out-Null
+          $name = "fast-chunk-$env:PACKAGE_VERSION-windows-x64.zip"
+          $archive = Join-Path build/artifacts $name
+          Compress-Archive -Path "$($stage.FullName)/*" -DestinationPath $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content "$archive.sha256" -Encoding ascii
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: jar-builds
-          path: build/libs/*.jar
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-builds-${{ matrix.os }}
-          path: build/libs/linux/
-
-  build_windows:
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            java-version: '17'
-            unpacked-dir: win-unpacked
-          - os: windows-11-arm
-            java-version: '21'
-            unpacked-dir: win-arm64-unpacked
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          lfs: true
-          submodules: recursive
-
-      - name: Set up JDK ${{ matrix.java-version }}
-        uses: actions/setup-java@v6
-        with:
-          java-version: ${{ matrix.java-version }}
-          distribution: 'temurin'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v4
-
-      - name: Build with Gradle Wrapper
-        run: ./gradlew build -x test
-
-#      - name: Sign exe with Trusted Signing
-#        uses: azure/trusted-signing-action@v1.2.0
-#        if: github.repository == 'HiveGamesOSS/Chunker'
-#        with:
-#          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-#          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-#          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-#          endpoint: https://weu.codesigning.azure.net/
-#          trusted-signing-account-name: hivegames
-#          certificate-profile-name: Chunker
-#          files-folder: build/libs/windows/
-#          files-folder-filter: exe
-#          file-digest: SHA256
-#          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-#          timestamp-digest: SHA256
-#
-#      - name: Sign unpacked with Trusted Signing
-#        uses: azure/trusted-signing-action@v1.2.0
-#        if: github.repository == 'HiveGamesOSS/Chunker'
-#        with:
-#          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-#          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-#          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-#          endpoint: https://weu.codesigning.azure.net/
-#          trusted-signing-account-name: hivegames
-#          certificate-profile-name: Chunker
-#          files-folder: build/libs/windows/${{ matrix.unpacked-dir }}/
-#          files-folder-filter: exe
-#          file-digest: SHA256
-#          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-#          timestamp-digest: SHA256
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-builds-${{ matrix.os }}
-          path: build/libs/windows/
-
-  build_mac:
-    strategy:
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          lfs: true
-          submodules: recursive
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v6
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v4
-
-      - name: Mark Gradle as Executable
-        run: chmod +x gradlew
-
-      - name: Build with Gradle Wrapper
-        run: ./gradlew build -x test
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-builds-${{ matrix.os }}
-          path: build/libs/mac/
+          name: fast-chunk-windows-x64
+          path: build/artifacts/*
+          if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
     runs-on: ubuntu-latest
-    needs: [ build_test_linux, build_windows, build_mac ]
-
+    permissions:
+      contents: write
     steps:
-      - name: Download JAR artifact
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
-          name: jar-builds
+          name: fast-chunk-windows-x64
           path: artifacts
 
-      # === Linux amd64 ===
-
-      - name: Download Linux amd64 artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: linux-builds-ubuntu-latest
-          path: artifacts
-
-      - name: Compress Linux CLI (amd64)
-        run: |
-          cd artifacts && zip -r "chunker-cli-linux-amd64.zip" "chunker-cli" && cd ..
-          rm -rf "artifacts/chunker-cli"
-
-      - name: Compress Linux Unpacked (amd64)
-        run: |
-          version="${{ github.event.inputs.version }}"
-          cd artifacts/linux-unpacked && zip -r "../Chunker-$version-amd64-linux.zip" . && cd ../..
-          rm -rf "artifacts/linux-unpacked"
-
-      - name: Rename AppImage files (amd64)
-        run: |
-          for file in artifacts/*.AppImage; do
-            mv "$file" "${file%.AppImage}-amd64-linux.AppImage"
-          done
-
-      - name: Rename deb files (amd64)
-        run: |
-          for file in artifacts/chunker-electron_*.deb; do
-            new_file="${file//chunker-electron_/Chunker-}"
-            new_file="${new_file//_/-}"
-            mv "$file" "${new_file%.deb}-linux.deb"
-          done
-
-      # === Linux arm64 ===
-
-      - name: Download Linux arm64 artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: linux-builds-ubuntu-24.04-arm
-          path: artifacts
-
-      - name: Compress Linux CLI (arm64)
-        run: |
-          cd artifacts && zip -r "chunker-cli-linux-arm64.zip" "chunker-cli" && cd ..
-          rm -rf "artifacts/chunker-cli"
-
-      - name: Compress Linux Unpacked (arm64)
-        run: |
-          version="${{ github.event.inputs.version }}"
-          cd artifacts/linux-arm64-unpacked && zip -r "../Chunker-$version-arm64-linux.zip" . && cd ../..
-          rm -rf "artifacts/linux-arm64-unpacked"
-
-      - name: Rename AppImage files (arm64)
-        run: |
-          for file in artifacts/*.AppImage; do
-            [[ "$file" == *-linux.AppImage ]] && continue
-            base="${file%.AppImage}"
-            base="${base%-arm64}"
-            mv "$file" "${base}-arm64-linux.AppImage"
-          done
-
-      - name: Rename deb files (arm64)
-        run: |
-          for file in artifacts/chunker-electron_*.deb; do
-            new_file="${file//chunker-electron_/Chunker-}"
-            new_file="${new_file//_/-}"
-            mv "$file" "${new_file%.deb}-linux.deb"
-          done
-
-      # === Windows x86 (amd64) ===
-
-      - name: Download Windows x86 artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: windows-builds-windows-latest
-          path: artifacts
-
-      - name: Compress Windows CLI (x86)
-        run: |
-          cd artifacts && zip -r "chunker-cli-windows-x86.zip" "chunker-cli" && cd ..
-          rm -rf "artifacts/chunker-cli"
-
-      - name: Compress Windows Unpacked (x86)
-        run: |
-          version="${{ github.event.inputs.version }}"
-          cd artifacts/win-unpacked && zip -r "../Chunker-$version-windows-x86.zip" . && cd ../..
-          rm -rf "artifacts/win-unpacked"
-
-      - name: Rename exe files (x86)
-        run: |
-          for file in artifacts/*.exe; do
-            base_name="${file#artifacts/Chunker }"
-            base_name="${base_name%.exe}"
-            mv "$file" "artifacts/Chunker-${base_name}-windows-x86.exe"
-          done
-
-      # === Windows arm64 ===
-
-      - name: Download Windows arm64 artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: windows-builds-windows-11-arm
-          path: artifacts
-
-      - name: Compress Windows CLI (arm64)
-        run: |
-          cd artifacts && zip -r "chunker-cli-windows-arm64.zip" "chunker-cli" && cd ..
-          rm -rf "artifacts/chunker-cli"
-
-      - name: Compress Windows Unpacked (arm64)
-        run: |
-          version="${{ github.event.inputs.version }}"
-          cd artifacts/win-arm64-unpacked && zip -r "../Chunker-$version-windows-arm64.zip" . && cd ../..
-          rm -rf "artifacts/win-arm64-unpacked"
-
-      - name: Rename exe files (arm64)
-        run: |
-          for file in artifacts/*.exe; do
-            [[ "$file" == *-windows-*.exe ]] && continue
-            base_name="${file#artifacts/Chunker }"
-            base_name="${base_name%.exe}"
-            mv "$file" "artifacts/Chunker-${base_name}-windows-arm64.exe"
-          done
-
-      # === Mac ===
-
-      - name: Download Mac artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: macos-builds-macos-latest
-          path: artifacts
-
-      - name: Compress Mac CLI
-        run: |
-          cd artifacts && zip -r "chunker-cli-mac-arm64.app.zip" "chunker-cli.app" && cd ..
-          rm -rf "artifacts/chunker-cli.app"
-
-      - name: Download Mac artifact (legacy)
-        uses: actions/download-artifact@v8
-        with:
-          name: macos-builds-macos-15-intel
-          path: artifacts
-
-      - name: Compress Mac CLI (legacy)
-        run: |
-          cd artifacts && zip -r "chunker-cli-mac-amd64.app.zip" "chunker-cli.app" && cd ..
-          rm -rf "artifacts/chunker-cli.app"
-
-      - name: Rename Mac artifacts (legacy)
-        run: |
-          find artifacts -type f -name "Chunker-*" ! -name "*-amd64*" ! -name "*arm64*" ! -name "*x86*" -exec bash -c '
-            for file; do
-              new_name=$(echo "$file" | sed -E "s/(Chunker-[^-]+)(.*)(\.[a-zA-Z0-9]+)$/\1-amd64\2\3/");
-              mv "$file" "$new_name";
-            done
-          ' _ {} +
-
-      - name: Remove blockmap files
-        run: |
-          rm -rf artifacts/*.blockmap
-
-      - name: Rename dmg files
-        run: |
-          for file in artifacts/*.dmg; do
-            mv "$file" "${file%.dmg}-mac.dmg"
-          done
-
-      - name: Create Draft Release
+      - name: Publish the Windows release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
-          tag="${{ github.event.inputs.version }}"
-          gh release create --draft "$tag" --title "$tag" --notes "TODO"
-
-      - name: Upload Artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          for file in artifacts/*; do
-            gh release upload ${{ github.event.inputs.version }} "$file"
-          done
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --verify-tag --title "Fast-chunk $VERSION" --generate-notes

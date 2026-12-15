@@ -367,12 +367,8 @@ public class BedrockColumnWriter implements ColumnWriter {
      *
      * @param column the column being written.
      */
-    protected void writeChunks(ChunkerColumn column) {
-        // Create the writer for the chunks
-        BedrockChunkWriter chunkWriter = createChunkWriter(column);
-
-        // Schedule each chunk to be written
-        Task.asyncConsumeForEach("Writing Chunk", TaskWeight.NORMAL, chunkWriter::writeChunk, column.getChunks().values());
+    protected void writeChunks(ChunkerColumn column) throws Exception {
+        createChunkWriter(column).writeChunks(column.getChunks().values());
     }
 
     /**

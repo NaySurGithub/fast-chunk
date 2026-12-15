@@ -13,11 +13,11 @@ import com.hivemc.chunker.conversion.intermediate.column.chunk.palette.Writeable
 import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import com.hivemc.chunker.nbt.tags.Tag;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
-import com.hivemc.chunker.scheduling.task.Task;
-import com.hivemc.chunker.scheduling.task.TaskWeight;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -51,7 +51,7 @@ public class BedrockChunkReader {
      */
     public void readChunk(byte[] subChunkData) {
         ByteBuffer buffer = ByteBuffer.wrap(subChunkData).order(ByteOrder.LITTLE_ENDIAN);
-        Task.asyncConsume("Reading Palette", TaskWeight.HIGHER, this::readPalette, buffer);
+        readPalette(buffer);
     }
 
     /**
@@ -108,13 +108,19 @@ public class BedrockChunkReader {
                     chunk.setPalette(blockPalette.map(tag -> resolvers.readBlock(new BedrockBlockCompoundTag(tag, false))));
                 } else {
                     WriteablePalette<BedrockBlockCompoundTag> mergedPalette = new ShortBasedPalette<>(2, 16);
+                    Map<CompoundTag, short[]> mergedKeys = new IdentityHashMap<>();
                     for (int x = 0; x < 16; x++) {
                         for (int y = 0; y < 16; y++) {
                             for (int z = 0; z < 16; z++) {
                                 CompoundTag entry = blockPalette.get(x, y, z);
                                 ChunkerBlockIdentifier liquid = liquidPalette.get(x, y, z, ChunkerBlockIdentifier.AIR);
                                 boolean waterlogged = liquid.getType() == ChunkerVanillaBlockType.WATER;
-                                mergedPalette.set(x, y, z, new BedrockBlockCompoundTag(entry, waterlogged));
+                                short[] variants = mergedKeys.computeIfAbsent(entry, ignored -> new short[]{-1, -1});
+                                int variant = waterlogged ? 1 : 0;
+                                if (variants[variant] < 0) {
+                                    variants[variant] = mergedPalette.getOrCreateKey(new BedrockBlockCompoundTag(entry, waterlogged));
+                                }
+                                mergedPalette.setPaletteIndex(x, y, z, variants[variant]);
                             }
                         }
                     }

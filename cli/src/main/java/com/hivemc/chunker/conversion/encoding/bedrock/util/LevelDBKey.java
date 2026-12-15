@@ -5,7 +5,8 @@ import com.hivemc.chunker.conversion.intermediate.column.chunk.ChunkCoordPair;
 import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import org.jetbrains.annotations.NotNull;
 
-import java.nio.ByteBuffer;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -14,6 +15,9 @@ import java.util.Arrays;
  * Utility class to create keys for the LevelDB database.
  */
 public class LevelDBKey {
+    private static final VarHandle LITTLE_ENDIAN_INT =
+            MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+
     public static final byte[] ACTOR_PREFIX = "actorprefix".getBytes(StandardCharsets.UTF_8);
     public static final byte[] BIOME_IDS_TABLE = "BiomeIdsTable".getBytes(StandardCharsets.UTF_8);
     public static final byte[] DIGP_PREFIX = "digp".getBytes(StandardCharsets.UTF_8);
@@ -110,25 +114,11 @@ public class LevelDBKey {
      * @return the composed key.
      */
     public static byte[] key(@NotNull Dimension dimension, ChunkCoordPair chunkCoordPair, byte y, byte type) {
-        // Dimension is absent from the key if it's overworld
-        ByteBuffer buffer = ByteBuffer.allocate(4 + 4 + (dimension == Dimension.OVERWORLD ? 0 : 4) + 2);
-        buffer.order(ByteOrder.LITTLE_ENDIAN);
-
-        // Write the fields
-        buffer.putInt(chunkCoordPair.chunkX());
-        buffer.putInt(chunkCoordPair.chunkZ());
-
-        // Write the dimension
-        if (dimension != Dimension.OVERWORLD) {
-            buffer.putInt(dimension.getBedrockID());
-        }
-
-        // Finally write the type and Y
-        buffer.put(type);
-        buffer.put(y);
-
-        // Return the array
-        return buffer.array();
+        byte[] key = new byte[dimension == Dimension.OVERWORLD ? 10 : 14];
+        writeColumnPosition(key, 0, dimension, chunkCoordPair);
+        key[key.length - 2] = type;
+        key[key.length - 1] = y;
+        return key;
     }
 
     /**
@@ -152,24 +142,10 @@ public class LevelDBKey {
      * @return the composed key.
      */
     public static byte[] key(@NotNull Dimension dimension, ChunkCoordPair chunkCoordPair, byte type) {
-        // Dimension is absent from the key if it's overworld
-        ByteBuffer buffer = ByteBuffer.allocate(4 + 4 + (dimension == Dimension.OVERWORLD ? 0 : 4) + 1);
-        buffer.order(ByteOrder.LITTLE_ENDIAN);
-
-        // Write the fields
-        buffer.putInt(chunkCoordPair.chunkX());
-        buffer.putInt(chunkCoordPair.chunkZ());
-
-        // Write the dimension
-        if (dimension != Dimension.OVERWORLD) {
-            buffer.putInt(dimension.getBedrockID());
-        }
-
-        // Finally write the type
-        buffer.put(type);
-
-        // Return the array
-        return buffer.array();
+        byte[] key = new byte[dimension == Dimension.OVERWORLD ? 9 : 13];
+        writeColumnPosition(key, 0, dimension, chunkCoordPair);
+        key[key.length - 1] = type;
+        return key;
     }
 
     /**
@@ -181,24 +157,18 @@ public class LevelDBKey {
      * @return the composed key.
      */
     public static byte[] key(byte[] prefix, @NotNull Dimension dimension, ChunkCoordPair chunkCoordPair) {
-        // Dimension is absent from the key if it's overworld
-        ByteBuffer buffer = ByteBuffer.allocate(prefix.length + 4 + 4 + (dimension == Dimension.OVERWORLD ? 0 : 4));
-        buffer.order(ByteOrder.LITTLE_ENDIAN);
+        int positionLength = dimension == Dimension.OVERWORLD ? 8 : 12;
+        byte[] key = Arrays.copyOf(prefix, prefix.length + positionLength);
+        writeColumnPosition(key, prefix.length, dimension, chunkCoordPair);
+        return key;
+    }
 
-        // Write the prefix
-        buffer.put(prefix);
-
-        // Write the fields
-        buffer.putInt(chunkCoordPair.chunkX());
-        buffer.putInt(chunkCoordPair.chunkZ());
-
-        // Write the dimension
+    private static void writeColumnPosition(byte[] key, int offset, Dimension dimension, ChunkCoordPair position) {
+        LITTLE_ENDIAN_INT.set(key, offset, position.chunkX());
+        LITTLE_ENDIAN_INT.set(key, offset + Integer.BYTES, position.chunkZ());
         if (dimension != Dimension.OVERWORLD) {
-            buffer.putInt(dimension.getBedrockID());
+            LITTLE_ENDIAN_INT.set(key, offset + 2 * Integer.BYTES, dimension.getBedrockID());
         }
-
-        // Return the array
-        return buffer.array();
     }
 
     /**

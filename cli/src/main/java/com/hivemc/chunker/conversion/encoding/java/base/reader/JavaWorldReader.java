@@ -1,6 +1,7 @@
 package com.hivemc.chunker.conversion.encoding.java.base.reader;
 
 import com.hivemc.chunker.conversion.encoding.base.Converter;
+import com.hivemc.chunker.conversion.encoding.base.reader.RegionBatchReader;
 import com.hivemc.chunker.conversion.encoding.base.reader.WorldReader;
 import com.hivemc.chunker.conversion.encoding.java.base.reader.util.MCAReader;
 import com.hivemc.chunker.conversion.encoding.java.base.resolver.JavaResolvers;
@@ -14,15 +15,13 @@ import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
 import com.hivemc.chunker.scheduling.task.ProgressiveTask;
 import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -116,18 +115,17 @@ public class JavaWorldReader implements WorldReader {
      * @param columnConversionHandler the handler to submit the columns to.
      */
     protected void readRegionFiles(Set<RegionCoordPair> regions, Set<String> knownRegionFiles, ColumnConversionHandler columnConversionHandler) {
-        // Process regions
-        for (RegionCoordPair region : regions) {
-            if (converter.shouldProcessRegion(dimension, region)) {
-                // Multiple region files can be handled by later versions, so it's abstracted here
-                File[] regionFiles = getRegionFiles(region, knownRegionFiles);
+        List<RegionCoordPair> ordered = RegionBatchReader.orderRegions(regions);
+        RegionBatchReader.schedule(ordered.iterator(), ordered.size(), RegionBatchReader.MAX_IN_FLIGHT_REGIONS, region -> {
+            if (!converter.shouldProcessRegion(dimension, region)) return null;
 
-                // Read the region file then close the readers after it is done
-                Task.async("Reading region file", TaskWeight.NORMAL, () -> readRegion(regionFiles, region, columnConversionHandler))
-                        .thenConsume("Closing region readers", TaskWeight.NONE, this::closeReaders)
-                        .then("Region - Flushing", TaskWeight.MEDIUM, () -> columnConversionHandler.flushRegion(region));
-            }
-        }
+            File[] regionFiles = getRegionFiles(region, knownRegionFiles);
+            return Task.async("Reading region file", TaskWeight.NORMAL,
+                            () -> readRegion(regionFiles, region, columnConversionHandler))
+                    .thenConsume("Closing region readers", TaskWeight.NONE, this::closeReaders)
+                    .then("Region - Flushing", TaskWeight.MEDIUM,
+                            () -> columnConversionHandler.flushRegion(region));
+        });
     }
 
     /**
@@ -222,7 +220,7 @@ public class JavaWorldReader implements WorldReader {
         }
 
         // Stage 1. Collect all known offsets
-        Int2ObjectMap<int[]> positionsToOffsets = new Int2ObjectOpenHashMap<>();
+        int[][] positionsToOffsets = new int[1024][];
         for (int regionFileIndex = 0; regionFileIndex < regionFilesCount; regionFileIndex++) {
             MCAReader mcaReader = mcaReaders[regionFileIndex];
             if (mcaReader == null) continue;
@@ -235,8 +233,8 @@ public class JavaWorldReader implements WorldReader {
 
                     // Only record the offset if it's more than 0, the first 4096 is the header, so it's invalid to be there
                     if (offset > 0) {
-                        int[] mcaOffsets = positionsToOffsets.computeIfAbsent(i, (ignored) -> new int[regionFilesCount]);
-                        mcaOffsets[regionFileIndex] = offset;
+                        if (positionsToOffsets[i] == null) positionsToOffsets[i] = new int[regionFilesCount];
+                        positionsToOffsets[i][regionFileIndex] = offset;
                     }
                 }
             } catch (Exception e) {
@@ -244,59 +242,37 @@ public class JavaWorldReader implements WorldReader {
             }
         }
 
-        // Stage 2. Iterate found regions, lookup each one and combine the results.
-        for (Int2ObjectMap.Entry<int[]> columnOffsets : positionsToOffsets.int2ObjectEntrySet()) {
-            ChunkCoordPair localCoords = new ChunkCoordPair(
-                    columnOffsets.getIntKey() & 31,
-                    columnOffsets.getIntKey() >> 5
-            );
-            ChunkCoordPair columnsCoords = region.getChunk(localCoords.chunkX(), localCoords.chunkZ());
-            int[] columnFileOffsets = columnOffsets.getValue();
-
-            // Ignore if this column shouldn't be processed
-            if (!converter.shouldProcessColumn(dimension, columnsCoords)) continue;
-
-            // Do the column work in its own task
-            Task.async("Processing column " + columnsCoords, TaskWeight.NORMAL, () -> {
-                // Iterate through each region file
-                List<Task<CompoundTag>> decompressingTasks = new ArrayList<>(regionFilesCount);
-                List<Integer> decompressingTasksIndexes = new ArrayList<>(regionFilesCount);
-
-                for (int regionFileIndex = 0; regionFileIndex < regionFilesCount; regionFileIndex++) {
-                    MCAReader mcaReader = mcaReaders[regionFileIndex];
-                    if (mcaReader == null) continue;
-
-                    // Get the column offset specific for this region file
-                    int offset = columnFileOffsets[regionFileIndex];
-                    if (offset <= 0) continue; // Skip if it's 0 or less as that indicates it's not used in this file
-
-                    try {
-                        // Schedule the decompression of the column, we need to do the read sync as this is run in parallel
-                        synchronized (mcaReader) {
-                            decompressingTasks.add(mcaReader.readColumn(columnsCoords, offset));
-                        }
-
-                        // Add to the indexes, so we know this file was found
-                        decompressingTasksIndexes.add(regionFileIndex);
-                    } catch (Exception e) {
-                        converter.logNonFatalException(e);
-                    }
-                }
-
-                // Wait for decompression tasks to complete (note: null tasks will be in place of regions that weren't found)
-                Task.join(decompressingTasks)
-                        .then("Combining input column NBT", TaskWeight.LOW, (results) -> {
-                            // Some indexes may have been skipped if data wasn't found, so we need to make a predictable order for combining tags
-                            CompoundTag[] compoundTags = new CompoundTag[regionFilesCount];
-                            for (int i = 0; i < decompressingTasksIndexes.size(); i++) {
-                                compoundTags[decompressingTasksIndexes.get(i)] = results.get(i);
-                            }
-                            return combineColumnCompounds(compoundTags);
-                        })
-                        .then("Creating Column Reader", TaskWeight.LOW, (column) -> createColumnReader(columnsCoords, column))
-                        .thenConsume("Reading Column", TaskWeight.HIGHER, (columnReader) -> columnReader.readColumn(columnConversionHandler));
-            });
+        // Traverse neighbouring columns together so transformations can release
+        // completed columns instead of accumulating scattered neighbours.
+        IntArrayList positions = new IntArrayList();
+        for (int position = 0; position < positionsToOffsets.length; position++) {
+            if (positionsToOffsets[position] != null) positions.add(position);
         }
+
+        RegionBatchReader.scheduleColumns(positions.iterator(), positions.size(), position -> {
+            ChunkCoordPair coordinates = region.getChunk(position & 31, position >> 5);
+            if (!converter.shouldProcessColumn(dimension, coordinates)) return;
+
+            int[] columnFileOffsets = positionsToOffsets[position];
+            CompoundTag[] compoundTags = new CompoundTag[regionFilesCount];
+            for (int regionFileIndex = 0; regionFileIndex < regionFilesCount; regionFileIndex++) {
+                MCAReader mcaReader = mcaReaders[regionFileIndex];
+                int offset = columnFileOffsets[regionFileIndex];
+                if (mcaReader == null || offset <= 0) continue;
+
+                MCAReader.CompressedColumn compressed;
+                try {
+                    compressed = mcaReader.readCompressedColumn(coordinates, offset);
+                } catch (Exception e) {
+                    converter.logNonFatalException(e);
+                    continue;
+                }
+                compoundTags[regionFileIndex] = mcaReader.decompressColumn(coordinates, compressed);
+            }
+
+            CompoundTag combined = combineColumnCompounds(compoundTags);
+            createColumnReader(coordinates, combined).readColumn(columnConversionHandler);
+        });
 
         return mcaReaders;
     }

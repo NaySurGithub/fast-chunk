@@ -1,3 +1,354 @@
+# Fast-chunk
+
+Fast-chunk is based on Hive Games' MIT-licensed Chunker 1.22.1. The repository
+keeps Chunker's conversion formats and settings, along with the optimized
+compatibility engine and the C++ port of Java-to-Bedrock conversion.
+
+### Native Java to Bedrock
+
+The native command writes a Bedrock world directory with `level.dat` and
+zlib-compressed LevelDB. It uses versioned block palettes in the Overworld,
+Nether, and End, and supports generated block entities such as note blocks and
+flower pots. It converts Nether portal links, End gateways, End portals, beds,
+signs, hanging signs, skulls, and decorated banners and shields. Supported
+functional blocks include command blocks, comparators, brewing stands, beacons,
+campfires, jukeboxes, lecterns, shelves, chiseled bookshelves, structure blocks,
+jigsaws, decorated pots, spawners, trial spawners, vaults, crafters, hives,
+copper golem statues, creaking hearts, potent sulfur and brushable blocks. Hive block data follows
+Chunker 1.22.1, which omits
+occupants.
+Container support includes double and trapped chests, Ender
+chests, shulker boxes, barrels, hoppers, dispensers, droppers and furnaces.
+Inventory items retain books in lecterns, records in jukeboxes, spawn
+settings in spawners, and text on signs and hanging signs when Chunker writes
+those fields to the target release. Command blocks and beacons retain their
+settings, while furnace and brewing stand items retain their inventories
+and timers. Hive and bee nest items follow Chunker's target-specific tag
+and downgrade behavior, including the omission of bees. Inventory conversion
+also retains comparator output, structure settings, jigsaw settings, and
+crafter inventories and disabled slots where the target writes them. When the target has no crafter item, Fast-chunk
+omits the stack and reports its inventory contents in the missing-item
+diagnostic. It
+preserves custom names on enchanting-table items and handles sculk block
+entity tags, including missing-item diagnostics on older Bedrock releases.
+Item metadata that Chunker ignores, such as fish bucket entity data and
+arbitrary plugin tags, is ignored by the native converter as well.
+
+The converter also handles player position, equipment, books, item names,
+lore, dye colors, durability, enchantments, repair costs, potions, tipped
+arrows, armor trims, goat horns, fireworks and suspicious stew. It streams
+saved maps one file at a time and links
+ordinary filled maps in containers and frames to their saved images. It
+supports paintings, item frames, glow item frames and cushions.
+Java 26.x worlds use namespaced dimension folders and separate files for
+settings, players and maps. Explorer maps keep their Bedrock item variant and
+saved map link. Java 26.4 block-scale biomes keep their original palette when
+written to Bedrock. Java 1.17 Caves & Cliffs datapacks preserve negative subchunk
+heights on compatible Bedrock targets.
+
+The world parity tests cover these version pairs.
+
+| Java source | Bedrock target |
+| --- | --- |
+| Every Java release supported by Chunker from 1.8.8 through 26.4 | every Bedrock release supported by Chunker from 1.12.0 through 1.26.70 |
+| 1.12.1 with numeric block and inventory remapping | 1.12.0, 1.13.0, 1.17.30, 1.18.30, 1.20.80, 1.26.70 |
+| 1.12.2, 1.16.5, 1.20.5 | 1.12.0, 1.17.30 and 1.18.30, respectively, with complete worlds |
+| 1.17.1 with the Caves & Cliffs datapack | 1.17.0, 1.17.30, 1.20.80 |
+
+The parity suite also converts the repository's complete Java 1.12.2, 1.15.2,
+1.16.5, 1.19.4 and 1.20.5 integration worlds. It compares block, item and other
+stable LevelDB records byte for byte, and compares each column's actor payloads
+after normalizing the IDs allocated in Chunker's thread completion order.
+The level metadata comparison ignores the conversion timestamp.
+
+Fast-chunk uses the source version's block entity registry to omit unknown
+entries and report the same missing identifiers as Chunker. Container
+inventories and sign text left behind by a world editor are retained when
+Chunker writes them under a different, non-air block. Compatible Anvil chunks
+copied from another Java release use the world's resolver, matching Chunker. If the Bedrock
+target lacks a block, Fast-chunk reproduces Chunker's replacement block
+and diagnostic when writing the palette. The native converter also identifies unsupported version pairs and recognized block
+entities that still require the compatibility engine. The
+optimized compatibility engine retains the wider Chunker format set and all
+other conversion directions.
+
+The terrain stage covers block palettes, liquid layers, biome palettes, and
+heightmaps. It streams one column at a time and uses
+[Falcon-MC LevelDB](https://github.com/Falcon-MC/leveldb) for Bedrock raw zlib
+compression. The native executable loads versioned conversion tables without
+starting a JVM. Remapping a vanilla block to a custom identifier keeps
+Chunker's serialized state order even when property names collide, and
+preserves the liquid layer on waterlogged blocks.
+
+```sh
+java -cp /path/to/chunker-cli-1.22.1.jar native/tests/TerrainReference.java \
+  mappings cli/data/java/1.19.4/blocks.json terrain.fcb
+java -cp /path/to/chunker-cli-1.22.1.jar native/tests/WorldReference.java \
+  rules level.nbt cli/data/java/1.19.4/items.json
+native/build/fast-chunk-native java-bedrock-world /path/to/java-world terrain.fcb level.nbt /path/to/output
+python3 native/tests/world_parity.py native/build/fast-chunk-native /path/to/chunker-cli-1.22.1.jar --matrix
+```
+
+The two table generators accept a Java DataVersion and a Bedrock network
+protocol as their final arguments. For example, use the reports under
+`cli/data/java/1.21.8` with `4440 2259` to generate both tables for Java 1.21.8
+to Bedrock 1.26.70. Use the same version pair for both tables. Pass `11400`, `11420` or `11620`
+for Bedrock 1.14.0, 1.14.20 or 1.16.20 respectively. The protocol numbers shared
+by those releases select 1.14.30 and 1.16.40.
+
+The diagnostic `java-bedrock-terrain` command streams LevelDB records before
+world transforms. Each record contains a little-endian 32-bit value length, a
+one-byte key length, the raw key, and the value. Treat a stream from a failed
+command as incomplete.
+
+### Performance
+
+These are macOS measurements. RSS is the peak resident memory of the measured
+process. Benchmarks used the same input for each pair.
+
+| Workload | Chunker 1.22.1 | Fast-chunk | Measured change |
+| --- | ---: | ---: | ---: |
+| Extract a 96 MiB world ZIP | 1.78 s · 401 MiB RSS | 0.95 s · 1.8 MiB RSS | 1.9× faster · 99.6% lower RSS |
+| Convert Java to Bedrock, 36 regions, 1 GiB Java heap | 1,177 MiB RSS | 648 MiB RSS | 45% lower RSS |
+| Convert Java to Bedrock, 36 regions, 192 MiB Java heap | Out of memory | Completed · 324 MiB RSS | Completed within the same heap limit |
+| Convert 9,216 columns across 36 regions, Java 1.19.4 to Bedrock 1.20.80 | 1.69 s · 475.0 MiB RSS | 1.12 s · 26.9 MiB RSS | 1.5× faster · 94% lower RSS |
+| Convert 9,216 columns across 36 regions, Java 1.21.8 to Bedrock 1.26.70 | 1.73 s · 415.3 MiB RSS | 1.15 s · 26.7 MiB RSS | 1.5× faster · 94% lower RSS |
+| Convert the same terrain with 512 saved maps and 512 item frames | 2.30 s · 508.4 MiB RSS | 1.56 s · 49.5 MiB RSS | 1.5× faster · 90% lower RSS |
+| Convert the same terrain with 512 explorer maps in item frames | 2.15 s · 523.8 MiB RSS | 0.82 s · 59.4 MiB RSS | 2.6× faster · 89% lower RSS |
+| Convert the same terrain with 9,216 full chests and 248,832 item stacks | 2.45 s · 512.4 MiB RSS | 1.71 s · 31.8 MiB RSS | 1.4× faster · 94% lower RSS |
+| Convert 9,216 full chests and 248,832 item stacks with item remapping and full compaction | 3.01 s · 472.0 MiB RSS | 2.59 s · 39.6 MiB RSS | 1.16× faster · 92% lower RSS |
+| Convert 9,216 columns with block-scale biomes, Java 26.4 to Bedrock 1.26.70 | 2.34 s · 683.1 MiB RSS | 1.77 s · 29.3 MiB RSS | 1.3× faster · 96% lower RSS |
+| Convert 2,439 original Anvil columns with 584 block entities from Java 1.19.4 to Bedrock 1.20.80 | 1.54 s · 384.8 MiB RSS | 0.51 s · 29.3 MiB RSS | 3.0× faster · 92% lower RSS |
+| Convert 1,458 original Anvil columns with signs, decorated pots and spawners from Java 1.20.5 to Bedrock 1.26.70 | 1.30 s · 354.2 MiB RSS | 0.29 s · 30.7 MiB RSS | 4.5× faster · 91% lower RSS |
+| Convert 1,024 Java 26.4 columns with newer blocks to Bedrock 1.20.80 with full compaction | 0.69 s · 278.4 MiB RSS | 0.22 s · 33.9 MiB RSS | 3.14× faster · 88% lower RSS |
+| Convert 1,024 Java 26.4 chests with unavailable items to Bedrock 1.20.80 with full compaction | 0.78 s · 306.0 MiB RSS | 0.22 s · 33.5 MiB RSS | 3.55× faster · 89% lower RSS |
+| Convert 1,024 Java 26.4 chests with unknown potion and horn names and unavailable armor trims to Bedrock 1.20.80 with full compaction | 1.02 s · 302.8 MiB RSS | 0.27 s · 32.4 MiB RSS | 3.78× faster · 89% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 enchanted tools to Bedrock 1.20.80 with full compaction | 0.89 s · 308.8 MiB RSS | 0.29 s · 32.8 MiB RSS | 3.07× faster · 89% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 Adventure items to Bedrock 1.20.80 with full compaction | 0.91 s · 408.2 MiB RSS | 0.28 s · 32.7 MiB RSS | 3.25× faster · 92% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 lodestone compasses to Bedrock 1.20.80 with full compaction | 1.34 s · 413.6 MiB RSS | 0.22 s · 33.4 MiB RSS | 6.09× faster · 92% lower RSS |
+| Convert 1,024 Java 1.20.5 chests with 14,336 decorated pots and 13,312 apple stacks to Bedrock 1.14.30 with full compaction | 0.78 s · 287.8 MiB RSS | 0.11 s · 17.5 MiB RSS | 7.09× faster · 94% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 shelves and 55,296 nested item stacks to Bedrock 1.26.70 with full compaction | 1.01 s · 412.0 MiB RSS | 0.34 s · 33.4 MiB RSS | 2.97× faster · 92% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 campfires and 55,296 cooking item stacks to Bedrock 1.26.70 with full compaction | 1.10 s · 420.0 MiB RSS | 0.45 s · 33.3 MiB RSS | 2.44× faster · 92% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 loaded crafters to Bedrock 1.12.0 with full compaction | 0.78 s · 317.6 MiB RSS | 0.18 s · 22.1 MiB RSS | 4.33× faster · 93% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 cod buckets carrying entity and plugin metadata to Bedrock 1.26.70 with full compaction | 0.88 s · 294.2 MiB RSS | 0.18 s · 33.1 MiB RSS | 4.89× faster · 89% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 hives and bee nests to Bedrock 1.26.70 with full compaction | 0.90 s · 310.8 MiB RSS | 0.31 s · 33.3 MiB RSS | 2.90× faster · 89% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 stacks remapped to beds and skulls using typed states, with full compaction | 1.26 s · 320.3 MiB RSS | 0.20 s · 35.0 MiB RSS | 6.30× faster · 89% lower RSS |
+| Merge two Java 26.4 dimensions containing the same 1,024 columns into one Bedrock 1.26.70 dimension, with full compaction | 1.48 s · 399.0 MiB RSS | 0.40 s · 34.8 MiB RSS | 3.70× faster · 91% lower RSS |
+| Convert 1,024 Java 26.4 chests with 27,648 spawn eggs with entity overrides to Bedrock 1.26.70 with full compaction | 0.79 s · 313.0 MiB RSS | 0.23 s · 33.4 MiB RSS | 3.43× faster · 89% lower RSS |
+| Convert 1,024 Java 1.8.8 chests with 27,648 numeric potion stacks to Bedrock 1.20.80 with full compaction | 0.89 s · 305.5 MiB RSS | 0.23 s · 25.4 MiB RSS | 3.87× faster · 92% lower RSS |
+| Convert 1,024 columns with typed custom blocks and waterlogging with full compaction | 0.88 s · 284.4 MiB RSS | 0.15 s · 30.4 MiB RSS | 5.87× faster · 89% lower RSS |
+| Convert 1,024 chests holding 9,216 shulker boxes and 82,944 nested item stacks with full compaction | 0.89 s · 389.2 MiB RSS | 0.30 s · 28.3 MiB RSS | 2.97× faster · 93% lower RSS |
+| Convert 1,024 chests holding 27,648 shulker boxes and 248,832 nested item stacks with full compaction | 1.21 s · 619.7 MiB RSS | 0.61 s · 29.2 MiB RSS | 1.98× faster · 95% lower RSS |
+| Convert the complete Java 1.12.2 integration world to Bedrock 1.20.80 | 1.41 s · 409.0 MiB RSS | 0.79 s · 29.7 MiB RSS | 1.8× faster · 93% lower RSS |
+| Convert the complete Java 1.12.2 integration world to Bedrock 1.20.80 with numeric block remapping and full compaction | 1.63 s · 593.8 MiB RSS | 1.11 s · 34.8 MiB RSS | 1.47× faster · 94% lower RSS |
+| Convert the complete Java 1.15.2 integration world to Bedrock 1.20.80 | 0.91 s · 343.6 MiB RSS | 0.17 s · 23.5 MiB RSS | 5.4× faster · 93% lower RSS |
+| Convert the complete Java 1.16.5 integration world to Bedrock 1.20.80 | 1.02 s · 348.2 MiB RSS | 0.28 s · 26.0 MiB RSS | 3.6× faster · 93% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.12.0 | 1.40 s · 371.3 MiB RSS | 0.36 s · 25.5 MiB RSS | 3.9× faster · 93% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.17.30 | 1.83 s · 453.0 MiB RSS | 0.59 s · 32.0 MiB RSS | 3.1× faster · 93% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.18.30 | 1.83 s · 433.1 MiB RSS | 0.57 s · 32.2 MiB RSS | 3.2× faster · 93% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.20.80 | 1.74 s · 389.3 MiB RSS | 0.55 s · 31.3 MiB RSS | 3.2× faster · 92% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.20.80 with full compaction | 4.02 s · 392.7 MiB RSS | 0.93 s · 33.5 MiB RSS | 4.3× faster · 91% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.20.80 with dimension and biome remapping, pruning, and edited world settings | 1.94 s · 430.3 MiB RSS | 0.72 s · 32.6 MiB RSS | 2.7× faster · 92% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.20.80 with block remapping and item conversion disabled | 1.95 s · 425.5 MiB RSS | 0.74 s · 32.9 MiB RSS | 2.6× faster · 92% lower RSS |
+| Convert 1,024 Java 1.19.4 columns with colliding custom block state names to Bedrock 1.26.70 with full compaction | 0.82 s · 285.3 MiB RSS | 0.18 s · 34.9 MiB RSS | 4.56× faster · 88% lower RSS |
+| Convert the complete Java 1.19.4 integration world to Bedrock 1.20.80 with vanilla state remapping and item conversion disabled | 3.50 s · 394.0 MiB RSS | 0.85 s · 40.2 MiB RSS | 4.1× faster · 90% lower RSS |
+| Convert the complete Java 1.20.5 integration world to Bedrock 1.26.70 | 1.43 s · 382.2 MiB RSS | 0.40 s · 32.3 MiB RSS | 3.6× faster · 92% lower RSS |
+
+The heap-limit tests used the optimized compatibility engine. Native world
+measurements include process startup. The 9,216-column benchmarks use synthetic
+terrain. The map benchmarks include two frames per column in one region. The
+inventory benchmark uses one 27-slot chest per column and reports the median of
+three runs per engine. The item remapping test replaces tools, food and
+planks in the same chests. The downgrade test uses 1,024 chests
+with 27 stacks each and reports the median of three runs. All LevelDB records
+and missing-item diagnostics matched. The item-property benchmark uses the
+same chest count and reports the median of three runs. All LevelDB records
+and property warnings matched. The enchanted inventory benchmark uses three
+enchantments per tool and also reports the median of three byte-matched runs.
+The Adventure inventory benchmark uses three block identifiers per restriction
+list and compares the warning about the unknown block alongside the LevelDB records.
+The lodestone benchmark shares 27 positions across all chests. It compares
+both the compass items and their position-tracking records.
+The decorated-pot downgrade benchmark compares every LevelDB key and value
+over three runs, along with missing-item warnings after normalizing the JVM hash.
+The shelf benchmark compares every LevelDB key and value over three runs with
+two occupied positions per shelf.
+The hive benchmark also compares every LevelDB key and value over three runs.
+The typed inventory remapping benchmark uses Bedrock 1.26.70 and compares
+every LevelDB key and value over three runs.
+The dimension merge benchmark compares all LevelDB keys and values over three
+runs with identical source columns.
+The spawn egg benchmark compares every LevelDB key and value over three runs
+with vanilla and custom entity overrides.
+For the same spawn egg workload, six alternating runs per profile format
+produced identical LevelDB records. Median native time was 0.307 s with
+uncompressed level rules and 0.282 s with compressed rules. Peak RSS medians
+were 33.3 MiB and 33.7 MiB, respectively.
+The numeric potion benchmark uses the compressed release table. An exhaustive
+fixture separately checked all 65,536 possible Java 1.8.8 potion metadata values
+against the Bedrock 1.12.0 and 1.20.80 writers.
+The numeric block remapping benchmark uses the
+median of three runs and compares 37,041 records with actor IDs normalized.
+The nested inventory benchmark uses Java 1.21.2 and Bedrock 1.26.70. Each
+shulker box contains five stacks and a bundle with three more stacks. The
+chests hold nine and 27 shulker boxes, respectively. The table reports the
+median of three runs with full compaction. The custom
+block benchmark also uses these source and target versions and measures
+4,194,304 block positions across three runs. The synthetic
+benchmarks and version-matrix fixture matched Chunker's LevelDB keys and
+values. Across the benchmark worlds, `level.dat` matched after excluding
+the conversion timestamp. The
+physical layout of the LevelDB files depends on batching and compaction.
+Fast-chunk traverses Nether portal POI regions in coordinate order. Chunker's
+asynchronous reads can reorder portal records or split a wide portal across
+multiple entries. The multi-portal parity test compares complete entries
+independently of their order. Fast-chunk
+uses zlib's fastest raw DEFLATE setting for Bedrock writes. On the block-scale
+biome benchmark, the LevelDB tables occupied 13.5 MiB with Fast-chunk and 2.9 MiB
+with Chunker.
+
+The original Anvil benchmarks use full terrain columns from the repository's
+Java integration fixtures. The 1.19.4 sample includes 330 banners, 169 beds
+and 85 shulker boxes. The 1.20.5 sample includes 330 signs, 239 hanging signs,
+21 decorated pots and four spawners.
+Both engines used the same test metadata and terrain payloads. Wall time and
+peak RSS are medians of three runs per engine. All 75,609 LevelDB keys and values
+matched byte for byte on the 1.19.4 sample, as did all 46,657 on the 1.20.5 sample.
+The complete worlds contain 37,041, 13,136, 14,784, 83,160 and 52,373 LevelDB
+records for Java 1.12.2, 1.15.2, 1.16.5, 1.19.4 and 1.20.5, respectively. Their
+stable keys and values matched byte for byte, and their actors matched within
+each column after normalizing the IDs affected by Chunker's parallel scheduling.
+The same complete Java 1.19.4 world matched all 53,610 and 80,411 LevelDB records
+byte for byte when targeting Bedrock 1.12.0 and 1.17.30. It matched 83,160
+records when targeting Bedrock 1.18.30 after normalizing actor IDs. The full
+compaction benchmark uses the same native conversion command as the desktop
+app, excluding archive extraction and creation. It reports medians of three
+runs per engine, with JDK 17 and a 384 MiB heap for the Chunker reference. The
+advanced settings benchmark also uses full compaction. All 80,411 stable LevelDB
+records matched, and the actors matched after normalizing their IDs. The block
+remapping benchmark uses the same world and full compaction. It replaces grass
+blocks with a custom block and stone with diamond blocks. The vanilla state
+benchmark replaces oak logs with stripped spruce logs and oak slabs with
+mangrove slabs, preserving log axes, slab positions and liquid layers.
+The desktop conversion tests also compare missing identifier diagnostics with
+Chunker on the complete Java 1.12.2, 1.16.5, 1.19.4 and 1.20.5 worlds.
+
+### Windows releases
+
+Extract the Windows x64 ZIP and run `fast-chunk.exe` with the usual Chunker
+arguments. The archive includes the required Java runtime.
+
+```powershell
+.\fast-chunk.exe -i "C:\Worlds\Java" -f BEDROCK_1_20_80 -o "C:\Worlds\Bedrock"
+```
+
+The launcher selects C++ for the bundled Java-to-Bedrock profiles. The native
+path accepts the usual `--converterSettings`, `--worldSettings`, `--dimensionRegistry`,
+`--dimensionMappings`, `--biomeMappings`, and `--pruning` switches with either
+inline JSON or a settings file. It also reads the `mapConversion`,
+`lootTableConversion`, `itemConversion`, `blockConnections`,
+`customIdentifiers` and `discardEmptyChunks` options from
+`converter_settings.chunker.json`. The native path also reads saved dimension
+definitions, dimension and biome mappings, chunk pruning rules, and world settings
+such as the seed, difficulty, generator, permissions, and release-specific
+experiments. An explicit switch overrides the corresponding settings file in the
+world. Maps and portals follow their mapped dimensions. The Bedrock dimension
+name table preserves Chunker's entry order when custom dimension names collide
+in the registry. A custom definition can also replace a built-in dimension.
+Pruning selects columns in their source dimension. If two input dimensions
+write the same output column, the native converter preserves distinct subchunks
+and writes matching records once. The launcher uses the compatibility engine
+if both sources produce different bytes for the same key. Supported block mappings work through
+`--blockMappings` and embedded mapping files. The native converter applies typed
+state rules for vanilla and custom blocks. Custom blocks retain their
+typed states and liquid layer during ordinary conversion. Their inventory
+items carry the source data value in the Bedrock block state. Disabling
+custom identifiers produces the same fallback and diagnostics as Chunker.
+Adventure item restrictions preserve the Bedrock block list order and the
+warnings for missing block mappings.
+Lodestone compasses preserve coordinates, dimensions, and tracking status in
+Bedrock 1.16 and later. Fast-chunk reuses the same tracking handle for items
+that share a target and tracking status. For older targets that lack these
+compasses, its warning uses the dimension identifier in place of the JVM's
+process-specific object identity.
+Inventory remapping supports
+Damage selectors, item variants and vanilla block states. For Java worlds that
+store numeric block IDs, remapping uses the original identifier and metadata
+and retains the transformed state of connected blocks. The converter reads
+both numeric and named identifiers in legacy inventories. Remapping a stack
+to a Bedrock bed or skull also resolves typed state aliases and honors
+explicit `data` overrides. The native item
+converter preserves nested bundles and inventories carried by shulker boxes,
+chests, barrels, dispensers, droppers, and hoppers. When exporting Java 26.4
+to Bedrock 1.20.50 or 1.20.80, it also reproduces Chunker's missing-item
+and entity-type warnings for the tested newer items, spawn eggs, and
+mob spawners. Java 1.12.2 exports to Bedrock 1.12.0 also reproduce warnings
+for unavailable items with legacy metadata and for unrecognized numeric item
+IDs. An explicit item remap can retain an otherwise unavailable item under
+a supported identifier. The native converter applies Chunker's fallbacks for
+unknown potion and horn names, retains stew effect warnings, and distinguishes
+an unknown Java trim from a trim unavailable in the target Bedrock version.
+When the target has no decorated-pot item, the native converter omits it and
+reports its sherd identifiers in place of Chunker's JVM-specific object hash.
+Shelf and chiseled bookshelf items preserve their positional inventories. On
+targets without those items, the warning includes the occupied slots and item
+identifiers. Campfire items preserve their cooking slots, cooking times, and
+empty positions. The native reader also skips Java food, equipment, and other item
+components that Chunker omits from its Bedrock output.
+Generated flower-pot records also report missing plant mappings for older targets.
+Spawn egg conversions resolve the entity set by Java's `EntityTag` or
+`minecraft:entity_data`. They preserve custom entities when enabled and report
+the same missing mappings when the source or target cannot resolve an entity.
+Inventory heads with Java owner profiles produce the same skull item tags as
+Chunker. Worlds with older chunks also keep Chunker's handling of renamed
+blocks and items, old cauldron levels, and rails saved before they could hold water.
+Vanilla remaps retain orientation, slab position and waterlogging according
+to the target release. The converter loads those state rules on demand. The
+bundled compatibility engine handles
+other directions, version pairs and settings, with the repository's memory and
+conversion improvements.
+
+The [Windows release workflow](.github/workflows/release.yml) packages the CLI
+without Electron and verifies native output using the pinned Chunker 1.22.1
+JAR and the generated release profiles. The archive includes all 3,953
+profiles under `profiles/`, covering 67 Java sources and 59 Bedrock targets.
+After extraction, the profiles use about 929 MiB for terrain tables, 234 MiB
+for level rules, and 437 MiB for block state rules. The terrain and level tables
+would use about 17.66 GiB and 2.30 GiB uncompressed, respectively. The C++
+converter reads the compressed profiles directly and also accepts uncompressed
+tables.
+Profile generation reuses one JVM per Java source version at build time.
+Generating the same 18 profiles took 27.7 s in batches and 80.2 s with
+separate launches in the local test. All 18 profiles produced the same
+conversion output and diagnostics as Chunker on their test worlds.
+
+### Desktop development
+
+To build and open the desktop app from the repository root, install CMake 3.24+,
+a C++20 compiler and Python 3 alongside the upstream requirements below. Set `JAVA_HOME`
+to a JDK, and ensure its `java` executable is on your `PATH` for development runs.
+
+```sh
+./gradlew :app:buildNativeProfiles
+cd app
+npm ci
+npm start
+```
+
+The desktop session uses the C++ converter for available profiles when it can
+apply the selected settings. Both engines use the existing progress, cancellation
+and world download flow. Native profiles are generated from the CLI JAR at build
+time and included in the desktop resources. Dimension remapping, custom
+dimensions, biome remapping, pruning, and supported world settings use the same
+path from the desktop settings.
+
+For a local app bundle, build the CLI and profiles with
+`./gradlew :cli:jpackage :app:buildNativeProfiles` from the repository root, then run `npm run build --prefix ui` and
+`npm run package --prefix electron` from `app`. The macOS development bundle
+can be ad hoc signed locally with `codesign --force --deep --sign - <app path>`.
+
+The upstream CLI usage and list of supported formats follow.
+
 # Chunker
 
 **Convert Minecraft worlds between Java Edition and Bedrock Edition**

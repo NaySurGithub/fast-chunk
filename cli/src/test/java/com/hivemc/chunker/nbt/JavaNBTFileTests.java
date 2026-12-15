@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Random;
+import java.util.zip.Deflater;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,6 +28,26 @@ class JavaNBTFileTests {
         File tempFile = tempFile();
         Resources.asByteSource(Resources.getResource(resource)).copyTo(Files.asByteSink(tempFile));
         return tempFile;
+    }
+
+    @Test
+    void reusableDeflaterWritesTheSameBytesForEveryChunk() throws IOException {
+        Deflater deflater = new Deflater(Deflater.BEST_SPEED);
+        Random random = new Random(0);
+        try {
+            for (int length : new int[]{8, 32000, 32, 8000, 0}) {
+                byte[] payload = new byte[length];
+                random.nextBytes(payload);
+                CompoundTag chunk = new CompoundTag();
+                chunk.put("chunk", payload);
+
+                byte[] compressed = Tag.writeZLibJavaNBT(chunk, deflater);
+                assertArrayEquals(Tag.writeZLibJavaNBT(chunk), compressed);
+                assertEquals(chunk, Tag.readZLibJavaNBT(compressed));
+            }
+        } finally {
+            deflater.end();
+        }
     }
 
     @Test

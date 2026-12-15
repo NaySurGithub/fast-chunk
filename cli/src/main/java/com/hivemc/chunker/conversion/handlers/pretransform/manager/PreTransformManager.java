@@ -8,6 +8,8 @@ import com.hivemc.chunker.conversion.intermediate.column.ChunkerColumn;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.ChunkerChunk;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.identifier.ChunkerBlockIdentifier;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.identifier.type.block.ChunkerBlockType;
+import com.hivemc.chunker.conversion.intermediate.column.chunk.palette.Palette;
+import com.hivemc.chunker.conversion.intermediate.column.chunk.palette.ShortBasedPalette;
 import com.hivemc.chunker.conversion.intermediate.column.entity.Entity;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
@@ -118,16 +120,37 @@ public abstract class PreTransformManager {
             // Check if the palette contains a connectable value
             if (!containsConnectableBlock(column, chunk)) continue;
 
+            // Resolve the handler once per existing palette key. Blocks without a handler
+            // can then be skipped before dereferencing their block identifier.
+            Palette<ChunkerBlockIdentifier> palette = chunk.getPalette();
+            short[][][] indexes = null;
+            BlockPreTransformHandler[] handlers = null;
+            if (palette instanceof ShortBasedPalette<ChunkerBlockIdentifier> indexed) {
+                indexes = indexed.getValues();
+                handlers = new BlockPreTransformHandler[indexed.getKeyCount()];
+                for (int key = 0; key < handlers.length; key++) {
+                    handlers[key] = blockTypeToHandler.get(indexed.getKey(key).getType());
+                }
+            }
+
             // Loop through each block to process connections
             for (int localY = 0; localY < 16; localY++) {
                 for (int localX = 0; localX < 16; localX++) {
                     for (int localZ = 0; localZ < 16; localZ++) {
-                        // Fetch the identifier
-                        ChunkerBlockIdentifier blockIdentifier = chunk.getPalette().get(localX, localY, localZ, ChunkerBlockIdentifier.AIR);
-
-                        // Check if it's connectable by typeToHandler
-                        BlockPreTransformHandler handler = blockTypeToHandler.get(blockIdentifier.getType());
-                        if (handler == null) continue; // Skip if no handler
+                        Palette<ChunkerBlockIdentifier> currentPalette = chunk.getPalette();
+                        int key = indexes != null && currentPalette == palette ? indexes[localX][localY][localZ] : -1;
+                        ChunkerBlockIdentifier blockIdentifier;
+                        BlockPreTransformHandler handler;
+                        if (key >= 0 && key < handlers.length) {
+                            handler = handlers[key];
+                            if (handler == null) continue;
+                            blockIdentifier = palette.getKey(key);
+                        } else {
+                            // A transformation may add new palette keys while traversing the chunk.
+                            blockIdentifier = currentPalette.get(localX, localY, localZ, ChunkerBlockIdentifier.AIR);
+                            handler = blockTypeToHandler.get(blockIdentifier.getType());
+                            if (handler == null) continue;
+                        }
 
                         int x = column.getPosition().chunkX() << 4 | localX;
                         int y = chunk.getY() << 4 | localY;

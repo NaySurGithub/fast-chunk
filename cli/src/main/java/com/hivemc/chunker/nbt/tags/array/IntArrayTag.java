@@ -70,9 +70,7 @@ public class IntArrayTag extends Tag<int[]> {
     public void encodeValue(Writer writer) throws IOException {
         if (value != null) {
             writer.writeInt(value.length);
-            for (int entry : value) {
-                writer.writeInt(entry);
-            }
+            writer.writeInts(value);
         } else {
             writer.writeInt(0);
         }

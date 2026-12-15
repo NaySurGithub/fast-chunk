@@ -23,6 +23,13 @@ class DataOutputWriterBedrockNetwork extends DataOutputWriterLE {
     }
 
     @Override
+    public void writeInts(int[] values) throws IOException {
+        for (int value : values) {
+            writeInt(value);
+        }
+    }
+
+    @Override
     public void writeLong(long value) throws IOException {
         writeUnsignedVarLong((value << 1) ^ (value >> 63));
     }

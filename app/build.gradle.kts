@@ -37,6 +37,33 @@ tasks.register<NpmTask>("test") {
     dependsOn("installDependencies")
 }
 
+val cliJar = providers.provider {
+    project(":cli").tasks.named<AbstractArchiveTask>("shadowJar").get().archiveFile.get()
+}
+val nativeProfiles = rootProject.layout.projectDirectory.dir("native/build/package/profiles")
+val buildNativeProfiles = tasks.register<Exec>("buildNativeProfiles") {
+    group = "build"
+    description = "Generate the native Java-to-Bedrock profiles for the desktop app"
+    dependsOn(":cli:shadowJar")
+    workingDir(rootProject.projectDir)
+    inputs.file(cliJar)
+    inputs.files(fileTree("../native/tests") { include("*.java", "*.py") })
+    inputs.dir("../cli/data/java")
+    outputs.dir(nativeProfiles)
+    doFirst {
+        val windows = Os.isFamily(Os.FAMILY_WINDOWS)
+        val javaHome = System.getenv("JAVA_HOME")
+        val java = if (javaHome.isNullOrEmpty()) "java" else {
+            file(javaHome).resolve("bin").resolve(if (windows) "java.exe" else "java").absolutePath
+        }
+        commandLine(
+            if (windows) "python" else "python3",
+            "native/tests/world_parity.py", "native/build/package/fast-chunk-native", cliJar.get().asFile.absolutePath,
+            "--java", java, "--package-profiles", nativeProfiles.asFile.absolutePath
+        )
+    }
+}
+
 tasks.register<NpmTask>("build") {
     group = "build"
     description = "Run npm build"
@@ -49,7 +76,7 @@ tasks.register<NpmTask>("build") {
 
     // Ensure dependencies are installed, the tests pass and we have a packagedChunker
     val jpackage = project(":cli").tasks.named("jpackage");
-    dependsOn("installDependencies", "test", jpackage)
+    dependsOn("installDependencies", "test", jpackage, buildNativeProfiles)
 
     // Copy results
     var buildType = "unknown";
@@ -64,7 +91,7 @@ tasks.register<NpmTask>("build") {
         copy {
             from(layout.projectDirectory.dir("electron").dir("dist"))
             into(rootProject.projectDir.resolve("build").resolve("libs").resolve(buildType))
-            include("chunker*", "Chunker*", "*-unpacked/**")
+            include("chunker*", "Chunker*", "Fast-chunk*", "fast-chunk*", "*-unpacked/**")
         }
     }
 }
@@ -77,5 +104,5 @@ tasks.register<NpmTask>("start") {
 
     // Ensure dependencies are installed and we have a chunker build
     val cliBuild = project(":cli").tasks.named("build");
-    dependsOn("installDependencies", cliBuild)
+    dependsOn("installDependencies", cliBuild, buildNativeProfiles)
 }

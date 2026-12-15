@@ -7,12 +7,25 @@ import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class BedrockLevelReaderKeyTests {
     private static final ChunkCoordPair POSITION = new ChunkCoordPair(-1234, 5678);
+
+    @Test
+    public void testColumnKeyBytes() {
+        HexFormat hex = HexFormat.of();
+        assertArrayEquals(hex.parseHex("2efbffff2e1600002c"),
+                LevelDBKey.key(Dimension.OVERWORLD, POSITION, LevelDBChunkType.VERSION));
+        assertArrayEquals(hex.parseHex("2efbffff2e160000010000002ffb"),
+                LevelDBKey.key(Dimension.NETHER, POSITION, (byte) -5, LevelDBChunkType.SUB_CHUNK_PREFIX));
+        assertArrayEquals(hex.parseHex("646967702efbffff2e16000002000000"),
+                LevelDBKey.key(LevelDBKey.DIGP_PREFIX, Dimension.THE_END, POSITION));
+    }
 
     @Test
     public void testVersionKeysAreAccepted() {

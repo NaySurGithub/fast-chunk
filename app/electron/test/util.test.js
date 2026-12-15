@@ -6,7 +6,8 @@ import fs from "fs/promises";
 import zlib from "zlib";
 import tarStream from "tar-stream";
 import jszip from "jszip";
-import {detectArchiveType, extractTar, extractZip} from "../src/util.js";
+import {detectArchiveType, extractTar} from "../src/util.js";
+import {extractZip, zipRecursive} from "../src/native.js";
 
 // A small fake world used as the contents of every archive we build below.
 const WORLD_ENTRIES = [
@@ -130,6 +131,22 @@ describe("archive extraction", () => {
         await assertExtractedWorld(outputPath);
         assert.ok(progress.length > 0, "expected progress to be reported");
         assert.equal(Math.max(...progress), 1);
+    });
+
+    it("writes a ZIP readable by JSZip and preserves world file bytes and paths", async () => {
+        await fs.mkdir(path.join(outputPath, "région"));
+        await fs.mkdir(path.join(outputPath, "empty"));
+        await fs.writeFile(path.join(outputPath, "level.dat"), "LEVELDATA");
+        const region = Buffer.alloc(512 * 1024, 115);
+        await fs.writeFile(path.join(outputPath, "région", "r.0.0.mca"), region);
+
+        const destination = path.join(dir, "converted.mcworld");
+        await zipRecursive(outputPath, destination);
+
+        const zip = await jszip.loadAsync(await fs.readFile(destination), {checkCRC32: true});
+        assert.equal(await zip.file("level.dat").async("string"), "LEVELDATA");
+        assert.deepEqual(await zip.file("région/r.0.0.mca").async("nodebuffer"), region);
+        assert.equal(zip.files["empty/"].dir, true);
     });
 
     it("ingests an uncompressed tar world", async () => {

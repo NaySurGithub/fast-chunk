@@ -17,9 +17,7 @@ class DataInputReaderLE implements Reader {
 
     @Override
     public short readShort() throws IOException {
-        byte byte1 = dataInput.readByte();
-        byte byte2 = dataInput.readByte();
-        return (short) (byte1 & 0xff | byte2 << 8);
+        return Short.reverseBytes(dataInput.readShort());
     }
 
     @Override
@@ -39,11 +37,7 @@ class DataInputReaderLE implements Reader {
 
     @Override
     public int readInt() throws IOException {
-        byte byte1 = dataInput.readByte();
-        byte byte2 = dataInput.readByte();
-        byte byte3 = dataInput.readByte();
-        byte byte4 = dataInput.readByte();
-        return (byte4 & 0xff) << 24 | (byte3 & 0xff) << 16 | (byte2 & 0xff) << 8 | byte1 & 0xff;
+        return Integer.reverseBytes(dataInput.readInt());
     }
 
     @Override
@@ -56,23 +50,7 @@ class DataInputReaderLE implements Reader {
 
     @Override
     public long readLong() throws IOException {
-        byte byte1 = dataInput.readByte();
-        byte byte2 = dataInput.readByte();
-        byte byte3 = dataInput.readByte();
-        byte byte4 = dataInput.readByte();
-        byte byte5 = dataInput.readByte();
-        byte byte6 = dataInput.readByte();
-        byte byte7 = dataInput.readByte();
-        byte byte8 = dataInput.readByte();
-
-        return (((long) byte8 & 0xff) << 56) |
-                (((long) byte7 & 0xff) << 48) |
-                (((long) byte6 & 0xff) << 40) |
-                (((long) byte5 & 0xff) << 32) |
-                (((long) byte4 & 0xff) << 24) |
-                (((long) byte3 & 0xff) << 16) |
-                (((long) byte2 & 0xff) << 8) |
-                ((long) byte1 & 0xff);
+        return Long.reverseBytes(dataInput.readLong());
     }
 
     @Override

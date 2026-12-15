@@ -4,6 +4,9 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.DataInput;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.LongBuffer;
 
 /**
  * Implements a DataInput based reader which decodes using big endian.
@@ -51,6 +54,28 @@ class DataInputReaderBE implements Reader {
     @Override
     public long readLong() throws IOException {
         return dataInput.readLong();
+    }
+
+    @Override
+    public void readLongs(long[] array) throws IOException {
+        if (array.length < 16) {
+            Reader.super.readLongs(array);
+            return;
+        }
+
+        ByteBuffer bytes = NumericArrayBuffer.acquire(ByteOrder.BIG_ENDIAN);
+        try {
+            LongBuffer longs = bytes.asLongBuffer();
+            for (int offset = 0; offset < array.length;) {
+                int count = Math.min(longs.capacity(), array.length - offset);
+                dataInput.readFully(bytes.array(), 0, count * Long.BYTES);
+                longs.clear();
+                longs.get(array, offset, count);
+                offset += count;
+            }
+        } finally {
+            NumericArrayBuffer.release(bytes);
+        }
     }
 
     @Override

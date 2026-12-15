@@ -22,6 +22,7 @@ import com.hivemc.chunker.scheduling.function.ThrowableConsumer;
 import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
 import org.iq80.leveldb.DB;
+import org.iq80.leveldb.WriteBatch;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
@@ -63,12 +64,38 @@ public class BedrockChunkWriter {
      * @param chunkerChunk the chunk being written.
      */
     public void writeChunk(@Nullable ChunkerChunk chunkerChunk) {
-        // Don't write if it's empty and discard is enabled
-        if (chunkerChunk == null || converter.shouldDiscardEmptyChunks() && chunkerChunk.isEmpty()) return;
-        if (!isChunkHeightSupported(chunkerChunk.getY())) return;
+        if (!shouldWriteChunk(chunkerChunk)) return;
 
         // Create the tasks
         createChunkTasks(chunkerChunk);
+    }
+
+    /**
+     * Encode the subchunks for one column and write their records atomically.
+     * Other columns can be encoded in parallel by the conversion workers.
+     */
+    void writeChunks(Iterable<ChunkerChunk> chunks) throws Exception {
+        try (WriteBatch batch = database.createWriteBatch()) {
+            ByteArrayOutputStream bytes = null;
+            Writer writer = null;
+            for (ChunkerChunk chunk : chunks) {
+                if (!shouldWriteChunk(chunk)) continue;
+                if (bytes == null) {
+                    bytes = new ByteArrayOutputStream(1024);
+                    writer = Writer.toBedrockWriter(new DataOutputStream(bytes));
+                }
+                encodeBlockPalette(chunk, writer);
+                // The batch owns this copy. The next subchunk can reuse the staging buffer.
+                batch.put(chunkKey(chunk), bytes.toByteArray());
+                bytes.reset();
+            }
+            if (bytes != null) database.write(batch);
+        }
+    }
+
+    private boolean shouldWriteChunk(@Nullable ChunkerChunk chunk) {
+        return chunk != null && isChunkHeightSupported(chunk.getY())
+                && (!converter.shouldDiscardEmptyChunks() || !chunk.isEmpty());
     }
 
     /**
@@ -100,42 +127,33 @@ public class BedrockChunkWriter {
      * @throws Exception if it failed to write the palette.
      */
     protected void writeBlockPalette(ChunkerChunk chunk) throws Exception {
-        byte[] bytes;
-        try (ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-             DataOutputStream dataOutputStream = new DataOutputStream(byteArrayOutputStream)) {
-            Writer writer = Writer.toBedrockWriter(dataOutputStream);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(1024);
+        encodeBlockPalette(chunk, Writer.toBedrockWriter(new DataOutputStream(bytes)));
+        writeChunkBytes(chunk, bytes.toByteArray());
+    }
 
-            writer.writeByte((byte) 8); // Version 8 chunks, palette
+    private void encodeBlockPalette(ChunkerChunk chunk, Writer writer) throws Exception {
+        Palette<BedrockBlockCompoundTag> blockPalette = chunk.getPalette().map(resolvers::writeBlock);
+        int layers = blockPalette.containsValue(BedrockBlockCompoundTag::waterlogged) ? 2 : 1;
 
-            Palette<BedrockBlockCompoundTag> blockPalette = chunk.getPalette().map(resolvers::writeBlock);
+        writePaletteHeader(writer, chunk, layers);
+        writeLayers(writer, layers, blockPalette);
+    }
 
-            // Calculate waterlogged states
-            boolean containsWaterlogged = blockPalette.containsValue(BedrockBlockCompoundTag::waterlogged);
-
-            // Write size
-            int layers = containsWaterlogged ? 2 : 1;
-            writer.writeByte((byte) layers); // Size
-
-            // Write each layer
-            writeLayers(writer, layers, blockPalette);
-
-            // Collect the byte array for leveldb
-            bytes = byteArrayOutputStream.toByteArray();
-        }
-
-        writeChunkBytes(chunk, bytes);
+    protected void writePaletteHeader(Writer writer, ChunkerChunk chunk, int layers) throws Exception {
+        writer.writeByte((byte) 8);
+        writer.writeByte((byte) layers);
     }
 
     /**
-     * Write the block palette for the chunk.
-     *
-     * @param chunk the chunk input.
-     * @param bytes the bytes for the block palette.
+     * Write one subchunk directly for callers that request a single chunk.
      */
     protected void writeChunkBytes(ChunkerChunk chunk, byte[] bytes) {
-        // Write the entry
-        byte subChunkY = chunk.getY();
-        database.put(LevelDBKey.key(dimension, chunkerColumn.getPosition(), subChunkY, LevelDBChunkType.SUB_CHUNK_PREFIX), bytes);
+        database.put(chunkKey(chunk), bytes);
+    }
+
+    protected byte[] chunkKey(ChunkerChunk chunk) {
+        return LevelDBKey.key(dimension, chunkerColumn.getPosition(), chunk.getY(), LevelDBChunkType.SUB_CHUNK_PREFIX);
     }
 
     /**

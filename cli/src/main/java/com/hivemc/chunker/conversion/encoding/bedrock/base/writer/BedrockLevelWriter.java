@@ -99,9 +99,14 @@ public class BedrockLevelWriter implements LevelWriter, BedrockReaderWriter {
         // LevelDB Options
         Options options = new Options();
         options.compressionType(CompressionType.ZLIB_RAW);
-        options.blockSize(160 * 1024); // 160KB
+        // Smaller blocks reduce decompression working space during compaction.
+        // Larger table files limit file churn as smaller write buffers are flushed.
+        options.blockSize(64 * 1024);
+        options.maxFileSize(8 * 1024 * 1024);
         options.filterPolicy(new BloomFilterPolicy(10));
-        options.writeBufferSize(400 * 1024 * 1024); // 400MB write buffer
+        // The active and flushing buffers can coexist with the conversion workers.
+        long writeBufferLimit = Runtime.getRuntime().maxMemory() / 3;
+        options.writeBufferSize((int) Math.min(112L * 1024 * 1024, writeBufferLimit));
         options.createIfMissing(true);
 
         // Create the factory and open the database

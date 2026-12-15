@@ -24,7 +24,6 @@ import com.hivemc.chunker.nbt.tags.array.ByteArrayTag;
 import com.hivemc.chunker.nbt.tags.array.IntArrayTag;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
 import com.hivemc.chunker.nbt.tags.collection.ListTag;
-import com.hivemc.chunker.scheduling.task.FutureTask;
 import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
 import com.hivemc.chunker.util.BlockPosition;
@@ -287,24 +286,12 @@ public class JavaColumnWriter implements ColumnWriter {
      */
     @Nullable
     protected TagWithName<?> writeChunks(ChunkerColumn column) {
-        // Sections are created here, so we can return them but filled async
         ListTag<CompoundTag, Map<String, Tag<?>>> sections = new ListTag<>(TagType.COMPOUND, column.getChunks().size());
-
-        // Create the writer for the chunks
         JavaChunkWriter chunkWriter = createChunkWriter(column);
-
-        // Schedule each chunk to be written
-        FutureTask<List<CompoundTag>> outputs = Task.asyncForEach("Writing Chunk", TaskWeight.NORMAL, chunkWriter::writeChunk, column.getChunks().values());
-
-        // Turn the results into sections (they may be null if it did not yield a chunk)
-        outputs.thenConsume("Writing Sections", TaskWeight.LOW, (chunks) -> {
-            for (CompoundTag tag : chunks) {
-                if (tag == null) continue;
-
-                // Add the tag
-                sections.add(tag);
-            }
-        });
+        for (ChunkerChunk chunk : column.getChunks().values()) {
+            CompoundTag tag = chunkWriter.writeChunk(chunk);
+            if (tag != null) sections.add(tag);
+        }
 
         // Below 1.18 used Sections with capital S
         return new TagWithName<>("Sections", sections);

@@ -32,14 +32,12 @@ public class ColumnUtil {
         while (iterator.hasPrevious()) {
             ChunkerChunk chunk = iterator.previous().getValue();
             if (!chunk.isEmpty()) {
-                byte[][][] blockLight = chunk.getBlockLight();
-                byte[][][] skyLight = chunk.getSkyLight();
                 int y = 15;
                 while (y >= 0) {
                     ChunkerBlockIdentifier identifier = chunk.getPalette().get(x, y, z, ChunkerBlockIdentifier.AIR);
                     if (!identifier.isAir()) {
                         // Fetch the light or if it's a slab
-                        int light = (blockLight == null ? 0 : blockLight[x][y][z]) + (skyLight == null ? 0 : skyLight[x][y][z]);
+                        int light = chunk.getCombinedLight(x, y, z);
                         boolean litOrSlab = (light != 0 || identifier.getType().getStates().contains(VanillaBlockStates.SLAB_TYPE));
                         if (litOrSlab) {
                             // Return this height

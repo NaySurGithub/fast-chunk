@@ -32,6 +32,7 @@ import java.io.DataInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 
@@ -271,33 +272,32 @@ public class BedrockColumnReader implements ColumnReader {
      * @param column the column being read.
      */
     protected void readChunks(ChunkerColumn column) {
-        // Create a list of the tasks
-        List<Task<ChunkerChunk>> tasks = new ArrayList<>();
+        byte[] prefix = LevelDBKey.key(dimension, column.getPosition(), LevelDBChunkType.SUB_CHUNK_PREFIX);
+        byte[][] palettes = new byte[128][];
 
-        // Create a reusable key that can be used for each sub-chunk lookup
-        byte[] key = LevelDBKey.key(dimension, column.getPosition(), (byte) 0, LevelDBChunkType.SUB_CHUNK_PREFIX);
-        for (byte y = -64; y < 64; y++) {
-            key[key.length - 1] = y; // The last byte is the Y
+        // Subchunks in the same column have consecutive keys. One seek and range
+        // scan avoids issuing individual reads for the 128 possible heights.
+        try (var iterator = database.iterator()) {
+            iterator.seek(prefix);
+            while (iterator.hasNext()) {
+                Map.Entry<byte[], byte[]> entry = iterator.next();
+                byte[] key = entry.getKey();
+                if (!LevelDBKey.startsWith(key, prefix)) break;
+                if (key.length != prefix.length + 1) continue;
 
-            // Lookup the chunk
-            byte[] value = database.get(key);
-            if (value == null) continue; // Skip if the chunk doesn't exist
-
-            // Create the chunk and add it to the column
-            ChunkerChunk chunk = new ChunkerChunk(y);
-
-            // Start the task
-            tasks.add(Task.async("Creating Chunk Reader", TaskWeight.LOW, this::createChunkReader, chunk)
-                    .thenConsume("Reading Chunk", TaskWeight.HIGHER, (chunkReader) -> chunkReader.readChunk(value))
-                    .then(chunk));
+                byte y = key[prefix.length];
+                if (y >= -64 && y < 64) palettes[y + 64] = entry.getValue();
+            }
         }
 
-        // Set the chunks on the column when they're done
-        Task.join(tasks).thenConsume("Adding chunks to column", TaskWeight.LOW, (chunks) -> {
-            for (ChunkerChunk chunk : chunks) {
-                column.getChunks().put(chunk.getY(), chunk);
-            }
-        });
+        // Preserve the signed Y order used by the original reader.
+        for (byte y = -64; y < 64; y++) {
+            byte[] data = palettes[y + 64];
+            if (data == null) continue;
+            ChunkerChunk chunk = new ChunkerChunk(y);
+            createChunkReader(chunk).readChunk(data);
+            column.getChunks().put(chunk.getY(), chunk);
+        }
     }
 
     /**

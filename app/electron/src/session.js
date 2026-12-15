@@ -1,9 +1,11 @@
 import {spawn} from "child_process"
+import {createInterface} from "node:readline"
 import {freemem, totalmem} from "os"
 import {app} from "electron"
 import path from "path"
 import fs from "fs-extra"
-import {copyRecursive, countFiles, detectArchiveType, extractTar, extractZip, zipRecursive} from "./util.js";
+import {copyRecursive, countFiles, detectArchiveType, extractTar} from "./util.js";
+import {canConvertNative, convertNative, detectWorldVersion, extractZip, zipRecursive} from "./native.js";
 import {download} from "electron-dl";
 import log from "electron-log";
 
@@ -14,9 +16,14 @@ export class Session {
     _webContents = null;
     _connected = true;
     _closePromise = null;
+    _nativeAbort = new AbortController();
+    _nativeTasks = new Set();
+    _nativeConversion = null;
 
     // Paths
     _sessionPath = null;
+    _process = null;
+    _javaOptions = "";
 
     // Settings
     _worldSettings = null;
@@ -36,9 +43,18 @@ export class Session {
         this._sessionID = sessionID;
         this._window = window;
         this._webContents = webContents;
+        this._javaOptions = javaOptions;
 
         // Save the session
         sessions.set(sessionID, this);
+
+        // Setup output path
+        this._sessionPath = path.join(app.getPath("temp"), "chunker-electron", this._sessionID);
+        fs.mkdirSync(this._sessionPath, {recursive: true});
+    }
+
+    startProcess() {
+        let javaOptions = this._javaOptions;
 
         // Create the backing process
         let executable = process.env.DEV_CLI_EXECUTABLE;
@@ -113,42 +129,25 @@ export class Session {
             });
         }
 
-        let buffer = "";
-        this._process.stdout.on("data", (data) => {
-            (async () => {
-                buffer += data.toString();
-                let lines = buffer.split("\n");
-                for (let i = 0; i < lines.length - 1; i++) {
-                    let line = lines[i];
-                    if (line.length === 0) continue; // Skip empty lines
-                    log.debug("Process output: ", line.trim());
-                    try {
-                        let obj = JSON.parse(line);
-
-                        // If it's a progress message then it should continue listening for further updates
-                        if (obj.type === "progress" || obj.type === "progress_state") {
-                            obj.continue = true;
-                        } else {
-                            if (obj.type === "response" && obj.requestId && this._asyncResponseMappers[obj.requestId] !== undefined) {
-                                // Apply response mapper if it's present
-                                obj = await this._asyncResponseMappers[obj.requestId](obj);
-                            }
-
-                            // Ensure the mapper is removed
-                            delete this._asyncResponseMappers[obj.requestId];
-                        }
-
-                        // Send to the client
-                        this.sendMessage(obj);
-                    } catch (e) {
-                        // Error parsing
-                        log.error(`Error parsing output from process: ${data}`, e)
+        const lines = createInterface({input: this._process.stdout});
+        lines.on("line", async (line) => {
+            if (line.length === 0) return;
+            log.debug("Process output: ", line.trim());
+            try {
+                let obj = JSON.parse(line);
+                if (obj.type === "progress" || obj.type === "progress_state") {
+                    obj.continue = true;
+                } else {
+                    const mapper = this._asyncResponseMappers[obj.requestId];
+                    delete this._asyncResponseMappers[obj.requestId];
+                    if (obj.type === "response" && mapper) {
+                        obj = await mapper(obj);
                     }
                 }
-
-                // Update buffer with remaining content
-                buffer = lines[lines.length - 1];
-            })().catch((e) => log.error("Failed to process data for process", e));
+                this.sendMessage(obj);
+            } catch (e) {
+                log.error("Failed to process output from process", e);
+            }
         });
         this._process.stderr.on("data", (data) => {
             let value = data.toString().trim();
@@ -160,15 +159,16 @@ export class Session {
                 log.error(`Error from process: ${value}`)
             }
         });
+        this._process.on("error", error => {
+            log.error("Failed to start conversion process", error);
+            this.close(-100).catch(e => log.error("Failed to close process", e));
+        });
         this._process.on("close", (code) => {
             // Close the session
             log.debug("Process exited with error code", code)
             this.close(code).catch((e) => log.error("Failed to close process", e));
         });
 
-        // Setup output path
-        this._sessionPath = path.join(app.getPath("temp"), "chunker-electron", this._sessionID);
-        fs.mkdirSync(this._sessionPath, {recursive: true});
     }
 
     close(errorCode) {
@@ -199,6 +199,15 @@ export class Session {
     }
 
     sendToProcess(obj, asyncResponseMapper) {
+        if (!this._connected) return;
+        try {
+            if (!this._process) this.startProcess();
+        } catch (e) {
+            log.error("Failed to start conversion process", e);
+            this.sendMessage({requestId: obj.requestId, type: "error", error: e.message});
+            return;
+        }
+
         // Save the response mapper (used to mutate the response)
         if (obj.requestId && asyncResponseMapper) {
             this._asyncResponseMappers[obj.requestId] = asyncResponseMapper;
@@ -231,7 +240,19 @@ export class Session {
         }
     }
 
+    async runNativeOperation(operation) {
+        const task = operation(this._nativeAbort.signal);
+        this._nativeTasks.add(task);
+        try {
+            return await task;
+        } finally {
+            this._nativeTasks.delete(task);
+        }
+    }
+
     async onClose(errorCode) {
+        this._nativeAbort.abort();
+        await Promise.allSettled(this._nativeTasks);
         // Remove output
         if (this._sessionPath) {
             log.log("Deleting session data: ", this._sessionID);
@@ -399,6 +420,15 @@ export class Session {
     }
 
     async cancelTask(requestId) {
+        const conversion = this._nativeConversion;
+        if (conversion) {
+            conversion.controller.abort();
+            await conversion.done.catch(() => {});
+        }
+        if (!this._process) {
+            this.sendMessage({type: "response", requestId, output: true});
+            return;
+        }
         let request = {
             type: "kill",
             requestId: requestId,
@@ -434,7 +464,7 @@ export class Session {
             // Extract zip (also .mcworld / .mctemplate)
             let lastProgress = 0;
             try {
-                await extractZip(inputPath, worldInputPath, (progress) => {
+                await this.runNativeOperation(signal => extractZip(inputPath, worldInputPath, (progress) => {
                     // Only update the client if the progress differs by 1%
                     if (progress - lastProgress > 0.01) {
                         this.sendMessage({
@@ -445,7 +475,7 @@ export class Session {
                         });
                         lastProgress = progress;
                     }
-                });
+                }, signal));
             } catch (e) {
                 // The archive didn't contain a Minecraft world
                 if (e.reason === "NO_WORLD") {
@@ -458,55 +488,6 @@ export class Session {
                 }
 
                 log.error("Failed to read input zip", e);
-
-                // Specific handling for file too large
-                if (e.code === "ERR_FS_FILE_TOO_LARGE") {
-                    this.sendMessage({
-                        requestId: requestId,
-                        type: "error",
-                        error: "This zip file is too large to open, please unzip the file and try opening it as a folder.",
-                        stackTrace: e.stack.toString() + "\n"
-                    });
-                    return;
-                }
-
-                // Reply with error
-                this.sendMessage({
-                    requestId: requestId,
-                    type: "error",
-                    error: "Failed to open selected file, please ensure you don't have it open anywhere else.",
-                    stackTrace: e.stack.toString() + "\n"
-                });
-                return;
-            }
-        } else if (pathStat.isFile() && archiveType === "tar") {
-            // Extract tar (optionally gzip / brotli compressed)
-            let lastProgress = 0;
-            try {
-                await extractTar(inputPath, worldInputPath, (progress) => {
-                    // Only update the client if the progress differs by 1%
-                    if (progress - lastProgress > 0.01) {
-                        this.sendMessage({
-                            requestId: requestId,
-                            type: "progress",
-                            percentage: progress,
-                            continue: true
-                        });
-                        lastProgress = progress;
-                    }
-                });
-            } catch (e) {
-                // The archive didn't contain a Minecraft world
-                if (e.reason === "NO_WORLD") {
-                    this.sendMessage({
-                        requestId: requestId,
-                        type: "error",
-                        error: "Provided file does not contain a Minecraft world."
-                    });
-                    return;
-                }
-
-                log.error("Failed to read input tar", e);
 
                 // Reply with error
                 this.sendMessage({
@@ -617,21 +598,30 @@ export class Session {
             }
         }
 
-        // Send the detect version request
-        this.sendToProcess(request, (response) => {
-            if (response.type !== "response") return response; // Forward errors
-
-            // Add our preloaded settings
-            return {
-                type: "response",
-                requestId: requestId,
-                output: {
-                    version: response.output,
-                    preloaded_settings: preloaded_settings,
-                    session: this._sessionID
-                }
+        const versionResponse = (version) => ({
+            type: "response",
+            requestId: requestId,
+            output: {
+                version: version,
+                preloaded_settings: preloaded_settings,
+                session: this._sessionID
             }
         });
+
+        try {
+            const version = await this.runNativeOperation(signal =>
+                detectWorldVersion(path.join(worldInputPath, "level.dat"), signal));
+            if (version) {
+                this.sendMessage(versionResponse(version));
+                return;
+            }
+        } catch (e) {
+            if (!this._connected) return;
+            log.error("Native format detection failed", e);
+        }
+
+        // Keep the reference reader available when the native parser cannot decode level.dat.
+        this.sendToProcess(request, response => versionResponse(response.output));
     }
 
     async generateSettings(requestId) {
@@ -697,10 +687,137 @@ export class Session {
     }
 
     async convertWorld(outputType, requestId, data) {
+        if (this._nativeConversion) {
+            this.sendMessage({requestId, type: "error", error: "A conversion is already running."});
+            return;
+        }
         let worldInputPath = path.join(this._sessionPath, "input");
         let worldOutputPath = path.join(this._sessionPath, "output");
         let copyNbt = data.hasOwnProperty("editing") && data["editing"];
 
+        // Process request
+        let request = {
+            type: "convert",
+            requestId: requestId,
+            anonymousId: this._sessionID,
+            inputPath: worldInputPath,
+            outputPath: worldOutputPath,
+            outputType: outputType,
+            customDimensions: this._customDimensions ?? undefined,
+            inputToOutputDimension: this._dimensionMappings ?? undefined,
+            biomeMappings: this._biomeMappings ?? undefined,
+            mappings: this._blockMappings ?? undefined,
+            nbtSettings: this._worldSettings ?? undefined,
+            pruningList: this._pruningSettings ?? undefined,
+            copyNbt: copyNbt,
+            skipMaps: data.hasOwnProperty("mapConversion") && !data["mapConversion"],
+            skipLootTables: data.hasOwnProperty("lootTableConversion") && !data["lootTableConversion"],
+            skipItemConversion: data.hasOwnProperty("itemConversion") && !data["itemConversion"],
+            customIdentifiers: !data.hasOwnProperty("customIdentifiers") || data["customIdentifiers"],
+            skipBlockConnections: data.hasOwnProperty("blockConnections") && !data["blockConnections"],
+            enableCompact: !data.hasOwnProperty("enableCompact") || data["enableCompact"],
+            discardEmptyChunks: data.hasOwnProperty("discardEmptyChunks") && data["discardEmptyChunks"],
+            preventYBiomeBlending: data.hasOwnProperty("preventYBiomeBlending") && data["preventYBiomeBlending"]
+        }
+
+        const cancelled = () => ({requestId, type: "error", cancelled: true, error: "The process was cancelled"});
+        const finish = async (response, signal) => {
+            if (response.type !== "response") return response; // Forward errors
+
+            // Tell the user that we're zipping the output
+            this.sendMessage({
+                requestId: requestId,
+                type: "progress_state",
+                percentage: 0.999,
+                animated: true,
+                name: "Zipping output",
+                continue: true
+            });
+
+            // Stream the output files into a ZIP so large worlds do not have to fit in RAM.
+            try {
+                // Use the user provided file name
+                let outputFileName = (this._finalName ?? "output").replaceAll(/[^A-Za-z0-9_\-@]/g, "_");
+
+                // Ensure that there are not too many underscores from replacement
+                outputFileName = outputFileName.replace(/_{2,}/g, '_');
+
+                // If the filename is empty or over 128 characters use "output"
+                if (outputFileName.length === 0 || outputFileName.length >= 128) {
+                    outputFileName = "output";
+                }
+                outputFileName = outputFileName + (outputType.startsWith("BEDROCK") ? ".mcworld" : ".zip");
+
+                // Create the zip
+                let outputZipPath = path.join(this._sessionPath, outputFileName);
+                if (signal) {
+                    await zipRecursive(worldOutputPath, outputZipPath, signal);
+                    signal.throwIfAborted();
+                } else {
+                    await this.runNativeOperation(signal => zipRecursive(worldOutputPath, outputZipPath, signal));
+                }
+
+                // Add the file name
+                response.output.download = "session://" + this._sessionID + "/" + outputFileName;
+
+                // Return the response
+                return response;
+            } catch (e) {
+                if (signal?.aborted) return cancelled();
+                return {
+                    requestId: response.requestId,
+                    type: "error",
+                    error: "Failed to create output ZIP.",
+                    stackTrace: e.stack.toString() + "\n"
+                };
+            }
+        };
+
+        if (canConvertNative(request)) {
+            const conversion = {controller: new AbortController()};
+            this._nativeConversion = conversion;
+            conversion.done = this.runNativeOperation(async sessionSignal => {
+                const signal = AbortSignal.any([sessionSignal, conversion.controller.signal]);
+                try {
+                    await fs.rm(worldOutputPath, {recursive: true, force: true});
+                    signal.throwIfAborted();
+                    this.sendMessage({
+                        requestId, type: "progress_state", percentage: 0,
+                        animated: true, name: "Converting world", continue: true
+                    });
+                    let output;
+                    try {
+                        output = await convertNative(request, signal, () => {
+                            this.sendMessage({
+                                requestId, type: "progress_state", percentage: 0.999,
+                                animated: true, name: "Compacting output", continue: true
+                            });
+                        });
+                    } catch (error) {
+                        if (signal.aborted) throw error;
+                        log.info("The compatibility engine will convert this world", error.message);
+                        return false;
+                    }
+                    signal.throwIfAborted();
+                    if (!output) return false;
+                    this.sendMessage(await finish({type: "response", requestId, output}, signal));
+                    return true;
+                } catch (error) {
+                    if (!signal.aborted) throw error;
+                    this.sendMessage(cancelled());
+                    return true;
+                } finally {
+                    if (signal.aborted) await fs.rm(worldOutputPath, {recursive: true, force: true});
+                }
+            });
+            try {
+                if (await conversion.done) return;
+            } finally {
+                this._nativeConversion = null;
+            }
+        }
+
+        if (!this._connected) return;
         // Ensure the world directory doesn't exist
         await fs.rm(worldOutputPath, {recursive: true, force: true});
 
@@ -738,76 +855,6 @@ export class Session {
             });
         }
 
-        // Process request
-        let request = {
-            type: "convert",
-            requestId: requestId,
-            anonymousId: this._sessionID,
-            inputPath: worldInputPath,
-            outputPath: worldOutputPath,
-            outputType: outputType,
-            customDimensions: this._customDimensions,
-            inputToOutputDimension: this._dimensionMappings,
-            biomeMappings: this._biomeMappings,
-            mappings: this._blockMappings,
-            nbtSettings: this._worldSettings,
-            pruningList: this._pruningSettings,
-            copyNbt: copyNbt,
-            skipMaps: data.hasOwnProperty("mapConversion") && !data["mapConversion"],
-            skipLootTables: data.hasOwnProperty("lootTableConversion") && !data["lootTableConversion"],
-            skipItemConversion: data.hasOwnProperty("itemConversion") && !data["itemConversion"],
-            customIdentifiers: !data.hasOwnProperty("customIdentifiers") || data["customIdentifiers"],
-            skipBlockConnections: data.hasOwnProperty("blockConnections") && !data["blockConnections"],
-            enableCompact: !data.hasOwnProperty("enableCompact") || data["enableCompact"],
-            discardEmptyChunks: data.hasOwnProperty("discardEmptyChunks") && data["discardEmptyChunks"],
-            preventYBiomeBlending: data.hasOwnProperty("preventYBiomeBlending") && data["preventYBiomeBlending"]
-        }
-
-        // Send the convert version request
-        this.sendToProcess(request, async (response) => {
-            if (response.type !== "response") return response; // Forward errors
-
-            // Tell the user that we're zipping the output
-            this.sendMessage({
-                requestId: requestId,
-                type: "progress_state",
-                percentage: 0.999,
-                animated: true,
-                name: "Zipping output",
-                continue: true
-            });
-
-            // Create a zip of the output using archiver as the file size may be larger than available ram
-            try {
-                // Use the user provided file name
-                let outputFileName = (this._finalName ?? "output").replaceAll(/[^A-Za-z0-9_\-@]/g, "_");
-
-                // Ensure that there are not too many underscores from replacement
-                outputFileName = outputFileName.replace(/_{2,}/g, '_');
-
-                // If the filename is empty or over 128 characters use "output"
-                if (outputFileName.length === 0 || outputFileName.length >= 128) {
-                    outputFileName = "output";
-                }
-                outputFileName = outputFileName + (outputType.startsWith("BEDROCK") ? ".mcworld" : ".zip");
-
-                // Create the zip
-                let outputZipPath = path.join(this._sessionPath, outputFileName);
-                await zipRecursive(worldOutputPath, outputZipPath);
-
-                // Add the file name
-                response.output.download = "session://" + this._sessionID + "/" + outputFileName;
-
-                // Return the response
-                return response;
-            } catch (e) {
-                return {
-                    requestId: response.requestId,
-                    type: "error",
-                    error: "Failed to create output ZIP.",
-                    stackTrace: e.stack.toString() + "\n"
-                };
-            }
-        });
+        this.sendToProcess(request, finish);
     }
 }

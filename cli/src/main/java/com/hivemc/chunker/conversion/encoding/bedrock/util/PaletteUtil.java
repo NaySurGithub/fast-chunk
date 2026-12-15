@@ -16,6 +16,8 @@ import java.util.List;
  * Util methods for writing various types of Bedrock palettes.
  */
 public class PaletteUtil {
+    private static final int[] SINGLE_VALUE_WORDS = new int[4096 / Integer.SIZE];
+
     /**
      * The supported bits per entry that a palette can contain.
      */
@@ -73,21 +75,16 @@ public class PaletteUtil {
         int afterKeys = buffer.position();
         buffer.position(beforeWords);
 
-        // Read values
+        // Read the padded words in X/Z/Y order. Shifting the current word
+        // avoids recalculating the position inside it for every block.
         short[][][] values = new short[16][16][16];
-        int i = 0;
-        for (int word = 0; word < wordSize; word++) {
-            int wordValue = buffer.getInt();
-
-            // Skip if over 4096 (extra padding on bitsPerEntry 3,5,6)
-            for (int block = 0; block < valuesPerWord && i < 4096; block++) {
-                int x = (i >> 8) & 0xF;
-                int y = i & 0xF;
-                int z = (i >> 4) & 0xF;
-
-                // Set the value
-                values[x][y][z] = (short) ((wordValue >>> (i % valuesPerWord * bitsPerEntry)) & ((1 << bitsPerEntry) - 1));
-                i++;
+        int mask = (1 << bitsPerEntry) - 1;
+        for (int word = 0, index = 0; word < wordSize; word++) {
+            int value = buffer.getInt();
+            int end = Math.min(index + valuesPerWord, 4096);
+            for (; index < end; index++) {
+                values[index >> 8][index & 15][(index >> 4) & 15] = (short) (value & mask);
+                value >>>= bitsPerEntry;
             }
         }
 
@@ -125,39 +122,32 @@ public class PaletteUtil {
             while (palette.getKeyCount() > 1 << bitsPerBlock) bitsPerBlock = BITS_PER_ENTRY[++index];
         }
 
-        int maxValue = (1 << bitsPerBlock) - 1;
-        int blocksPerWord = (int) Math.floor(32.0 / bitsPerBlock); // Word is 4 bytes
-        int wordSize = (int) Math.ceil(4096.0 / blocksPerWord);
-
-        int[] buffer = new int[wordSize];
-        int i = 0;
-
-        // Only write the palette if it's not empty and the key count is more than 1
-        if (!emptyPalette && palette.getKeyCount() > 1 && palette instanceof ShortBasedPalette<T> shortBasedPalette) {
-            short[][][] values = shortBasedPalette.getValues();
-            for (int wordIndex = 0; wordIndex < buffer.length; wordIndex++) {
-                for (int blockIndex = 0; blockIndex < blocksPerWord; blockIndex++) {
-                    if (i >= 4096) {
-                        break;
+        // A one-bit palette with at most one entry always contains only zero indexes.
+        writer.writeByte((byte) ((runtimeEncoding ? 1 : 0) | bitsPerBlock << 1));
+        if (bitsPerBlock == 1 && palette.getKeyCount() <= 1) {
+            writer.writeInts(SINGLE_VALUE_WORDS);
+        } else {
+            int blocksPerWord = Integer.SIZE / bitsPerBlock;
+            int wordCount = (4096 + blocksPerWord - 1) / blocksPerWord;
+            int[] words = new int[wordCount];
+            if (palette instanceof ShortBasedPalette<T> shortBasedPalette) {
+                short[][][] values = shortBasedPalette.getValues();
+                int maxValue = (1 << bitsPerBlock) - 1;
+                int indexInChunk = 0;
+                for (int wordIndex = 0; wordIndex < wordCount; wordIndex++) {
+                    int word = 0;
+                    int count = Math.min(blocksPerWord, 4096 - indexInChunk);
+                    for (int blockIndex = 0; blockIndex < count; blockIndex++) {
+                        int y = indexInChunk & 0xF;
+                        int z = (indexInChunk >> 4) & 0xF;
+                        int x = indexInChunk >> 8;
+                        word |= (values[x][y][z] & maxValue) << (bitsPerBlock * blockIndex);
+                        indexInChunk++;
                     }
-
-                    int y = i & 0xF;
-                    int z = (i >> 4) & 0xF;
-                    int x = (i >> 8) & 0xF;
-                    int startBitIndex = bitsPerBlock * blockIndex;
-                    short value = values[x][y][z];
-                    buffer[wordIndex] = (buffer[wordIndex] & ~(maxValue << startBitIndex)) | ((value & maxValue) << startBitIndex);
-                    i++;
+                    words[wordIndex] = word;
                 }
             }
-        }
-
-        // Write palette info
-        writer.writeByte((byte) ((runtimeEncoding ? (byte) 1 : (byte) 0) | bitsPerBlock << 1));
-
-        // Write the encoded palette entries
-        for (int entry : buffer) {
-            writer.writeInt(entry);
+            writer.writeInts(words);
         }
 
         // Write each palette entry

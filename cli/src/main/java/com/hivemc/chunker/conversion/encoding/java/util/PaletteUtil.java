@@ -105,26 +105,19 @@ public class PaletteUtil {
         int zDimensionBitShift = Integer.numberOfTrailingZeros(dimensionSize);
         int yDimensionBitShift = zDimensionBitShift + zDimensionBitShift;
 
-        // Calculate magic value (based on Minecraft)
-        char valuesPerLong = (char) (64 / bitsPerEntry);
-        int magicIndex = 3 * (valuesPerLong - 1);
-        long divideMul = Integer.toUnsignedLong(MAGIC[magicIndex]);
-        long divideAdd = Integer.toUnsignedLong(MAGIC[magicIndex + 1]);
-        int divideShift = MAGIC[magicIndex + 2];
-
+        int valuesPerLong = 64 / bitsPerEntry;
         long[] encodedValues = new long[(valuesPerPalette + valuesPerLong - 1) / valuesPerLong];
         if (values != null) {
-            for (int i = 0; i < valuesPerPalette; i++) {
-                // Get entry
-                int x = i & dimensionBitMask;
-                int z = (i >> zDimensionBitShift) & dimensionBitMask;
-                int y = (i >> yDimensionBitShift) & dimensionBitMask;
-
-                // Grab value + indexes
-                short value = values[x][y][z];
-                int cellIndex = (int) ((i * divideMul + divideAdd >> 32) >> divideShift);
-                int bitIndex = (i - cellIndex * valuesPerLong) * bitsPerEntry;
-                encodedValues[cellIndex] = (encodedValues[cellIndex] & ~(maxEntryValue << bitIndex)) | ((value & maxEntryValue) << bitIndex);
+            for (int cell = 0, index = 0; cell < encodedValues.length; cell++) {
+                int end = Math.min(index + valuesPerLong, valuesPerPalette);
+                long word = 0;
+                for (int bit = 0; index < end; index++, bit += bitsPerEntry) {
+                    int x = index & dimensionBitMask;
+                    int z = (index >> zDimensionBitShift) & dimensionBitMask;
+                    int y = (index >> yDimensionBitShift) & dimensionBitMask;
+                    word |= (values[x][y][z] & maxEntryValue) << bit;
+                }
+                encodedValues[cell] = word;
             }
         }
 
@@ -213,26 +206,18 @@ public class PaletteUtil {
         int zDimensionBitShift = Integer.numberOfTrailingZeros(dimensionSize);
         int yDimensionBitShift = zDimensionBitShift + zDimensionBitShift;
 
-        // Use maxEntryValue for bitmask
         long maxEntryValue = (1L << bitsPerEntry) - 1;
-        char valuesPerLong = (char) (64 / bitsPerEntry);
+        int valuesPerLong = 64 / bitsPerEntry;
 
-        // Calculate magic value (based on Minecraft)
-        int magicIndex = 3 * (valuesPerLong - 1);
-        long divideMul = Integer.toUnsignedLong(MAGIC[magicIndex]);
-        long divideAdd = Integer.toUnsignedLong(MAGIC[magicIndex + 1]);
-        int divideShift = MAGIC[magicIndex + 2];
-
-        for (int i = 0; i < valuesPerPalette; i++) {
-            int cellIndex = (int) (i * divideMul + divideAdd >> 32 >> divideShift);
-            int bitIndex = (i - cellIndex * valuesPerLong) * bitsPerEntry;
-            short value = (short) ((encodedValues[cellIndex] >>> bitIndex) & maxEntryValue);
-
-            // Set entry
-            int x = i & dimensionBitMask;
-            int z = (i >> zDimensionBitShift) & dimensionBitMask;
-            int y = (i >> yDimensionBitShift) & dimensionBitMask;
-            output[x][y][z] = value;
+        for (int cell = 0, index = 0; index < valuesPerPalette; cell++) {
+            int end = Math.min(index + valuesPerLong, valuesPerPalette);
+            long word = encodedValues[cell];
+            for (int bit = 0; index < end; index++, bit += bitsPerEntry) {
+                int x = index & dimensionBitMask;
+                int z = (index >> zDimensionBitShift) & dimensionBitMask;
+                int y = (index >> yDimensionBitShift) & dimensionBitMask;
+                output[x][y][z] = (short) ((word >>> bit) & maxEntryValue);
+            }
         }
 
         return output;

@@ -7,8 +7,6 @@ import com.hivemc.chunker.conversion.intermediate.column.chunk.ChunkerChunk;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.identifier.ChunkerBlockIdentifier;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.palette.ShortBasedPalette;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
-import com.hivemc.chunker.scheduling.task.Task;
-import com.hivemc.chunker.scheduling.task.TaskWeight;
 import com.hivemc.chunker.util.ByteUtil;
 import com.hivemc.chunker.util.LegacyIdentifier;
 
@@ -42,9 +40,9 @@ public class JavaChunkReader {
      * @param nbt the chunk NBT.
      */
     public void readChunk(CompoundTag nbt) {
-        Task.asyncConsume("Reading Palette", TaskWeight.HIGHER, this::readPalette, nbt);
+        readPalette(nbt);
         if (converter.shouldProcessLighting()) {
-            Task.asyncConsume("Reading Lighting", TaskWeight.HIGHER, this::readLighting, nbt);
+            readLighting(nbt);
         }
     }
 
@@ -102,39 +100,6 @@ public class JavaChunkReader {
      * @param nbt the chunk NBT.
      */
     protected void readLighting(CompoundTag nbt) {
-        byte[] blockLight = nbt.getByteArray("BlockLight", null);
-        byte[] skyLight = nbt.getByteArray("SkyLight", null);
-
-        // Set up the values if they were found
-        if (blockLight != null) {
-            chunk.setBlockLight(new byte[16][16][16]);
-        }
-        if (skyLight != null) {
-            chunk.setSkyLight(new byte[16][16][16]);
-        }
-
-        // Read the values out of both arrays
-        if (blockLight != null || skyLight != null) {
-            for (int i = 0; i < 4096; i++) {
-                // Co-ords
-                int x = i & 0xF;
-                int z = (i >> 4) & 0xF;
-                int y = (i >> 8) & 0xF;
-
-                // Nibble (half-byte arrays)
-                int nibbleIndex = i >> 1;
-                boolean lowestBits = (i & 1) == 0;
-
-                // If the blockLight is present convert it from the nibble array to a normal array
-                if (blockLight != null) {
-                    chunk.getBlockLight()[x][y][z] = ByteUtil.getNibbleFromByte(blockLight[nibbleIndex], lowestBits);
-                }
-
-                // If the skyLight is present convert it from the nibble array to a normal array
-                if (skyLight != null) {
-                    chunk.getSkyLight()[x][y][z] = ByteUtil.getNibbleFromByte(skyLight[nibbleIndex], lowestBits);
-                }
-            }
-        }
+        chunk.setPackedLight(nbt.getByteArray("BlockLight", null), nbt.getByteArray("SkyLight", null));
     }
 }

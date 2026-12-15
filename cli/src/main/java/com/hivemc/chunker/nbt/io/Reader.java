@@ -151,6 +151,15 @@ public interface Reader {
     long readLong() throws IOException;
 
     /**
+     * Fill the array from consecutive longs without consuming a length prefix.
+     */
+    default void readLongs(long[] array) throws IOException {
+        for (int i = 0; i < array.length; i++) {
+            array[i] = readLong();
+        }
+    }
+
+    /**
      * Read a float from the buffer.
      *
      * @return the newly read float.
