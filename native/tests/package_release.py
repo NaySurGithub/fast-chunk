@@ -23,7 +23,7 @@ def verify_package(launcher, version):
     environment = os.environ.copy()
     environment.pop("JAVA_HOME", None)
     if os.name == "nt":
-        system = Path(environment["SystemRoot"])
+        system = Path(environment["SYSTEMROOT"])
         environment["PATH"] = os.pathsep.join(map(str, (system / "System32", system)))
     else:
         environment["PATH"] = ""

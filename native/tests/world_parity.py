@@ -2200,7 +2200,11 @@ def compare_windows_launcher(args, reference, work, launch=None):
                "-b", biomes, "--blockMappings", blocks, '-c={"enableCompact":false,"mapConversion":false}',
                '--pruning={"configs":{"minecraft:the_nether":{"include":true,"regions":[]}}}']
     stock, native = work / "expected", work / "native"
-    subprocess.run([args.java, "-Xmx384M", "-jar", args.reference_jar, *options, "-o", stock], check=True)
+    # The Java 17 launcher may transcode Windows command-line arguments through
+    # the system code page. Give the reference the same JSON as an ASCII string.
+    reference_options = [json.dumps(json.loads(world_settings)) if option == world_settings else option
+                         for option in options]
+    subprocess.run([args.java, "-Xmx384M", "-jar", args.reference_jar, *reference_options, "-o", stock], check=True)
     subprocess.run([*command, *options, "-o", native], check=True)
     subprocess.run([*reference, "WorldReference", "compare-level", stock / "level.dat", native / "level.dat"], check=True)
     for result in (stock, native):
