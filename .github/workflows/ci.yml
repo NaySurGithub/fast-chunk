@@ -47,6 +47,9 @@ jobs:
 
       - name: Compare native world conversion with Chunker 1.22.1
         shell: bash
+        env:
+          JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8
+          PYTHONUTF8: '1'
         run: |
           reference="$RUNNER_TEMP/chunker-cli-1.22.1.jar"
           python native/tests/fetch_reference.py "$reference"
