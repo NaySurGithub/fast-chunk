@@ -403,7 +403,7 @@ std::int64_t worldSettingInteger(std::string_view text) {
     if (text.starts_with('+')) text.remove_prefix(1);
     std::int64_t value;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (error != std::errc{} || end != text.end()) throw std::runtime_error("Invalid integer world setting");
+    if (error != std::errc{} || end != text.data() + text.size()) throw std::runtime_error("Invalid integer world setting");
     return value;
 }
 
@@ -2732,7 +2732,7 @@ MapIndices writeMaps(const std::filesystem::path& world, std::optional<Tag> pale
         }
         std::int32_t id{};
         const auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), id);
-        if (error != std::errc{} || end != name.end()) continue;
+        if (error != std::errc{} || end != name.data() + name.size()) continue;
         auto key = "map_" + std::to_string(id);
         if (!files.try_emplace(std::move(key), id, entry.path()).second) {
             throw std::runtime_error("Duplicate Java map ID");
