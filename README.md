@@ -235,6 +235,10 @@ Chunker on the complete Java 1.12.2, 1.16.5, 1.19.4 and 1.20.5 worlds.
 
 ### Import a Sponge schematic
 
+For the graphical app, download the release archive with `desktop` in its
+name. Open Fast-chunk, click **Select archive or schematic**, pick the
+`.schem` file, then choose a Java or Bedrock output version.
+
 Pass a WorldEdit or Sponge `.schem` file to `--inputDirectory` (or `-i`).
 Fast-chunk supports Sponge versions 2 and 3 with Java 1.13 or newer block
 states. It places the selection at the origin of a new creative void world.

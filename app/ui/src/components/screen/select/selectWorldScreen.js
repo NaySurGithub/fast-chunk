@@ -12,6 +12,8 @@ let jokes = [
     "Did you hear about the Minecraft movie? It's gonna be a blockbuster."
 ];
 
+const supportedExtensions = [".zip", ".mcworld", ".mctemplate", ".tar", ".tar.gz", ".tgz", ".tar.br", ".tbr", ".schem"];
+
 export class SelectWorldScreen extends BaseScreen {
     state = {
         version: undefined,
@@ -37,7 +39,7 @@ export class SelectWorldScreen extends BaseScreen {
         // Setup fileInput
         this.fileInput = document.createElement("input");
         this.fileInput.type = "file";
-        this.fileInput.accept = ".zip,.mcworld,.mctemplate,.tar,.tar.gz,.tgz,.tar.br,.tbr";
+        this.fileInput.accept = supportedExtensions.join(",");
         this.fileInput.value = null;
         this.fileInput.onclick = () => {
             self.fileInput.value = null;
@@ -216,9 +218,8 @@ export class SelectWorldScreen extends BaseScreen {
 
         // Check selected type (if it's a file)
         let name = this.state.filePath.toLowerCase();
-        let supportedExtensions = [".zip", ".mcworld", ".mctemplate", ".tar", ".tar.gz", ".tgz", ".tar.br", ".tbr"];
         if (!this.state.filePathDirectory && !supportedExtensions.some(extension => name.endsWith(extension))) {
-            self.app.showError("Failed to load world", "Only .zip, .mcworld, .mctemplate and .tar (.tar.gz / .tgz) files can be used.", undefined, undefined, false);
+            self.app.showError("Failed to load world", "Choose a world archive or a Sponge .schem file.", undefined, undefined, false);
             return;
         }
 
@@ -321,7 +322,7 @@ export class SelectWorldScreen extends BaseScreen {
             <div className={"maincol"}>
                 <div className="topbar">
                     <h1>Select World</h1>
-                    <h2>Select your world folder or archive.</h2>
+                    <h2>Select a world folder, archive, or schematic.</h2>
                 </div>
                 {!this.state.selected && !this.state.dragging &&
                     <div className="main_content select_world">
@@ -331,8 +332,8 @@ export class SelectWorldScreen extends BaseScreen {
                                 <span>Select the world folder, we'll do the rest</span>
                             </button>
                             <button onClick={this.showFileBrowser} className="gray_box">
-                                Select archive
-                                <span>Supported types: .zip, .mcworld, .mctemplate, .tar</span>
+                                Select archive or schematic
+                                <span>Supported types: .zip, .mcworld, .mctemplate, .tar, .schem</span>
                             </button>
                         </div>
                     </div>
@@ -343,7 +344,7 @@ export class SelectWorldScreen extends BaseScreen {
                             className={"gray_box drag_box" + (this.state.draggingOverBox ? " dragged_over" : "")}
                             onDrop={this.onDrop} onDragOver={this.onDragBoxOver} onDragLeave={this.onDragBoxStop}>
                             Drop your worlds here!
-                            <span>Supported types: .zip, .mcworld, .mctemplate, .tar and directories</span>
+                            <span>Supported types: .zip, .mcworld, .mctemplate, .tar, .schem and directories</span>
                         </button>
                     </div>
                 }

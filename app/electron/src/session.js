@@ -414,7 +414,7 @@ export class Session {
         this.sendToProcess({
             type: "biomes",
             requestId: requestId,
-            inputPath: path.join(this._sessionPath, "input"),
+            inputPath: this.inputPath,
             outputType: outputType
         });
     }
@@ -437,6 +437,10 @@ export class Session {
         this.sendToProcess(request);
     }
 
+    get inputPath() {
+        return this._schematicPath ?? path.join(this._sessionPath, "input");
+    }
+
     async selectWorld(inputPath, requestId) {
         // Create the input directory
         let worldInputPath = path.join(this._sessionPath, "input");
@@ -445,9 +449,16 @@ export class Session {
         // Copy / Extract the world (if it's an archive)
         let pathStat;
         let archiveType;
+        this._schematicPath = undefined;
         try {
             pathStat = await fs.stat(inputPath);
-            archiveType = pathStat.isFile() ? await detectArchiveType(inputPath) : undefined;
+            if (pathStat.isFile() && path.extname(inputPath).toLowerCase() === ".schem") {
+                const staged = path.join(worldInputPath, path.basename(inputPath));
+                await fs.copyFile(inputPath, staged);
+                this._schematicPath = staged;
+            } else if (pathStat.isFile()) {
+                archiveType = await detectArchiveType(inputPath);
+            }
         } catch (e) {
             log.error("Failed to read input", e);
 
@@ -460,7 +471,7 @@ export class Session {
             });
             return;
         }
-        if (pathStat.isFile() && archiveType === "zip") {
+        if (!this._schematicPath && pathStat.isFile() && archiveType === "zip") {
             // Extract zip (also .mcworld / .mctemplate)
             let lastProgress = 0;
             try {
@@ -498,7 +509,7 @@ export class Session {
                 });
                 return;
             }
-        } else if (pathStat.isFile()) {
+        } else if (pathStat.isFile() && !this._schematicPath) {
             // Unsupported archive type
             log.error("Unsupported archive", inputPath);
 
@@ -544,7 +555,7 @@ export class Session {
                 });
                 return;
             }
-        } else {
+        } else if (!this._schematicPath) {
             // Failed
             log.error("Failed to find input", inputPath);
 
@@ -571,7 +582,7 @@ export class Session {
             type: "detect_version",
             requestId: requestId,
             anonymousId: this._sessionID,
-            inputPath: worldInputPath
+            inputPath: this.inputPath
         }
 
         // Load preloaded data
@@ -604,9 +615,15 @@ export class Session {
             output: {
                 version: version,
                 preloaded_settings: preloaded_settings,
+                schematic: Boolean(this._schematicPath),
                 session: this._sessionID
             }
         });
+
+        if (this._schematicPath) {
+            this.sendToProcess(request, response => versionResponse(response.output));
+            return;
+        }
 
         try {
             const version = await this.runNativeOperation(signal =>
@@ -625,7 +642,7 @@ export class Session {
     }
 
     async generateSettings(requestId) {
-        let worldInputPath = path.join(this._sessionPath, "input");
+        let worldInputPath = this.inputPath;
         let settingsOutputPath = path.join(this._sessionPath, "settings");
 
         // Ensure the world directory doesn't exist
@@ -659,7 +676,7 @@ export class Session {
     }
 
     async generatePreview(requestId) {
-        let worldInputPath = path.join(this._sessionPath, "input");
+        let worldInputPath = this.inputPath;
         let previewOutputPath = path.join(this._sessionPath, "preview");
 
         // Ensure the preview directory doesn't exist
@@ -691,9 +708,9 @@ export class Session {
             this.sendMessage({requestId, type: "error", error: "A conversion is already running."});
             return;
         }
-        let worldInputPath = path.join(this._sessionPath, "input");
+        let worldInputPath = this.inputPath;
         let worldOutputPath = path.join(this._sessionPath, "output");
-        let copyNbt = data.hasOwnProperty("editing") && data["editing"];
+        let copyNbt = !this._schematicPath && data.hasOwnProperty("editing") && data["editing"];
 
         // Process request
         let request = {
@@ -773,7 +790,7 @@ export class Session {
             }
         };
 
-        if (canConvertNative(request)) {
+        if (!this._schematicPath && canConvertNative(request)) {
             const conversion = {controller: new AbortController()};
             this._nativeConversion = conversion;
             conversion.done = this.runNativeOperation(async sessionSignal => {

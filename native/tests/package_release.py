@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from schematic_test import verify_schematics
+from schematic_test import verify_schematic_messenger, verify_schematics
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +48,7 @@ def verify_package(launcher, version):
                 raise RuntimeError("The bundled runtime did not create a Java world.")
 
     verify_schematics([launcher], environment=environment)
+    verify_schematic_messenger([launcher], environment=environment)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -55,6 +55,29 @@ function createSession(id) {
     return {session, messages, java};
 }
 
+test("the desktop stages a schematic and uses it for detection, preview, and export", async () => {
+    const {session, java} = createSession("schematic");
+    const file = join(temp, "My build.SCHEM");
+    await writeFile(file, "Sponge schematic");
+    state.convertNative = async () => assert.fail("Schematic files must go through the schematic reader");
+
+    await session.selectWorld(file, "select");
+    const staged = join(temp, "chunker-electron", "schematic", "input", "My build.SCHEM");
+    assert.equal(java[0].request.type, "detect_version");
+    assert.equal(java[0].request.inputPath, staged);
+    const selection = await java[0].finish({output: {input: {id: "JAVA_1_19_4"}}});
+    assert.equal(selection.output.schematic, true);
+
+    await session.generateSettings("settings");
+    await session.generatePreview("preview");
+    await session.convertWorld(outputType, "convert", {editing: true});
+
+    assert.deepEqual(java.slice(1).map(({request}) => [request.type, request.inputPath]),
+        [["settings", staged], ["preview", staged], ["convert", staged]]);
+    assert.equal(java[3].request.copyNbt, false);
+    await session.close();
+});
+
 test("the desktop conversion uses native output and returns the usual download and diagnostics", async () => {
     const {session, messages, java} = createSession("native");
     // Match the request sent by the normal processing screen when nothing was changed.

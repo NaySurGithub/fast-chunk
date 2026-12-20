@@ -27,7 +27,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.Duration;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -371,8 +370,7 @@ public class CLI implements Runnable {
             worldConverter.setAllowNBTCopying(keepOriginalNBT);
 
             // Create the reader (note: converter settings cannot be set after this point)
-            boolean schematic = inputDirectory.getName().toLowerCase(Locale.ROOT).endsWith(".schem")
-                    && !inputDirectory.isDirectory();
+            boolean schematic = SchematicLevelReader.accepts(inputDirectory);
             Optional<? extends LevelReader> reader;
             if (schematic) {
                 try {

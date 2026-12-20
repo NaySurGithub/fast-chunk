@@ -24,7 +24,7 @@ export class CLIExportTab extends Component {
             (biomeMappings.length === 4 ? "" : " --biomeMappings " + biomeMappings) +
             (blockMappings.length === 4 ? "" : " --blockMappings " + blockMappings) +
             (pruningSettings.length === 4 ? "" : " --pruning " + pruningSettings) +
-            (outputType === this.app.state.inputType.id ? " --keepOriginalNBT" : "");
+            (!this.app.state.sessionData?.schematic && outputType === this.app.state.inputType.id ? " --keepOriginalNBT" : "");
     };
 
     render() {

@@ -186,7 +186,7 @@ export class ProcessingScreen extends BaseScreen {
         api.send({
             type: "flow",
             method: "convert",
-            editing: this.app.state.outputType.id === this.app.state.inputType.id,
+            editing: !this.app.state.sessionData?.schematic && this.app.state.outputType.id === this.app.state.inputType.id,
             outputType: this.app.state.outputType.id,
             ...this.app.state.converterSettings
         }, this.progress.pipe(function (message) {

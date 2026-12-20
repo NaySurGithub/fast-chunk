@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -60,6 +61,10 @@ public final class SchematicLevelReader implements LevelReader {
     private int bottomY;
     private int biomeBottomY;
     private int topY;
+
+    public static boolean accepts(File input) {
+        return !input.isDirectory() && input.getName().toLowerCase(Locale.ROOT).endsWith(".schem");
+    }
 
     public SchematicLevelReader(File file, Converter converter) throws IOException {
         var document = Tag.readGZipJavaNBT(file);
@@ -134,7 +139,9 @@ public final class SchematicLevelReader implements LevelReader {
     }
 
     public void configureTarget(LevelWriter writer) {
-        boolean extended = writer.getVersion().isGreaterThanOrEqual(1, 18, 0);
+        var target = writer.getEncodingType();
+        boolean extended = target == EncodingType.SETTINGS || target == EncodingType.PREVIEW
+                || writer.getVersion().isGreaterThanOrEqual(1, 18, 0);
         topY = extended ? 320 : 256;
         biomeBottomY = extended ? -64 : 0;
         if (height > topY - biomeBottomY) {
@@ -235,7 +242,7 @@ public final class SchematicLevelReader implements LevelReader {
                 }
             }
         }
-        if (biomes != null) {
+        if (biomes != null && javaReader.converter.shouldProcessBiomes()) {
             var sections = new ArrayList<Palette<ChunkerBiome>>();
             for (int y = biomeBottomY; y < bottomY + height; y += 16) {
                 var palette = new ShortBasedPalette<ChunkerBiome>(4, 16);

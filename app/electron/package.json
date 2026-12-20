@@ -37,6 +37,7 @@
       ]
     },
     "linux": {
+      "executableName": "fast-chunk",
       "target": [
         "AppImage",
         "deb",

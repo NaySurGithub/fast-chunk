@@ -164,12 +164,43 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.reuse_run }}
 
-      - name: Verify and archive the portable package
+      - name: Install shared profiles
         shell: bash
         run: |
           tar -xf native/build/release-profiles/profiles.tar -C native/build/package
           rm native/build/release-profiles/profiles.tar
-          python -u native/tests/package_release.py --version "$VERSION" --platform "$PLATFORM"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Build and verify the graphical package
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm ci --prefix app
+          npm run build --prefix app/ui
+          (
+            cd app/electron
+            node --test
+            npm pkg set "version=$VERSION"
+            node src/hook/pre-build.js
+            npm exec -- electron-builder --dir --publish never
+          )
+          python -u native/tests/package_desktop.py --version "$VERSION" --platform "$PLATFORM"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: build/desktop-artifacts/*
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Verify and archive the portable CLI package
+        shell: bash
+        run: python -u native/tests/package_release.py --version "$VERSION" --platform "$PLATFORM"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -220,6 +251,44 @@ jobs:
             '' \
             'Import Sponge .schem files in formats 2 and 3 as playable Java or Bedrock worlds with -i.' \
             'Each archive includes the native Java-to-Bedrock profiles and the bundled Chunker compatibility engine.' \
-            'Extract the archive and run fast-chunk (fast-chunk.exe on Windows).' > release-notes.md
+            'Archives labeled desktop contain the graphical application. Choose Select archive or schematic to import a .schem file.' \
+            'The command-line archives launch with fast-chunk (fast-chunk.exe on Windows).' > release-notes.md
           gh release create "$GITHUB_REF_NAME" artifacts/* \
             --verify-tag --title "Fast-chunk $VERSION" --notes-file release-notes.md
+
+  publish-desktop:
+    needs: [profiles, package, publish]
+    if: >-
+      ${{ always() && needs.publish.result == 'success' &&
+          (needs.package.result == 'success' || needs.package.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        if: needs.package.result == 'success'
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: artifacts
+      - uses: actions/download-artifact@v8
+        if: inputs.reuse_run != ''
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: artifacts
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run }}
+      - name: Verify and upload the graphical packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.profiles.outputs.version }}
+        run: |
+          for name in windows-x64.zip linux-x64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz; do
+            test -s "artifacts/fast-chunk-desktop-$VERSION-$name"
+            test -s "artifacts/fast-chunk-desktop-$VERSION-$name.sha256"
+          done
+          (cd artifacts && sha256sum --check -- *.sha256)
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber

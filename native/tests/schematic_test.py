@@ -1,11 +1,13 @@
 """Exercise Sponge schematic imports through the portable world's CLI."""
 import gzip
+import json
 from pathlib import Path
 import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import zlib
+from uuid import uuid4
 
 from world_parity import compound, integer, item, sequence, tag, text
 
@@ -99,5 +101,50 @@ def verify_schematics(command, environment=None):
     print("Sponge .schem versions 2 and 3 converted to Java and Bedrock successfully")
 
 
+def verify_schematic_messenger(command, environment=None):
+    with TemporaryDirectory(prefix="Fast-chunk desktop schematic ") as directory:
+        work = Path(directory)
+        source = work / "Selection.schem"
+        source.write_bytes(gzip.compress(schematic(3)))
+        with subprocess.Popen([*command, "messenger"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, encoding="utf-8", env=environment) as process:
+            anonymous_id = str(uuid4())
+
+            def request(kind, **fields):
+                request_id = str(uuid4())
+                payload = {"type": kind, "requestId": request_id, "anonymousId": anonymous_id,
+                           "inputPath": str(source), **fields}
+                process.stdin.write(json.dumps(payload) + "\n")
+                process.stdin.flush()
+                for line in process.stdout:
+                    message = json.loads(line)
+                    if message["requestId"] != request_id:
+                        continue
+                    if message["type"] == "error":
+                        raise RuntimeError(message)
+                    if message["type"] == "response":
+                        return message["output"]
+                raise RuntimeError(f"The desktop backend stopped during {kind}")
+
+            detected = request("detect_version")
+            assert detected["input"]["id"] == "JAVA_1_19_4"
+            assert {writer["id"] for writer in detected["writers"]} >= {"JAVA_1_19_4", "BEDROCK_R20_80"}
+            for kind, file in (("settings", "data.json"), ("preview", "map.bin")):
+                output = work / kind
+                output.mkdir()
+                request(kind, outputPath=str(output))
+                assert (output / file).is_file()
+            java, bedrock = work / "Java", work / "Bedrock"
+            for target, output in (("JAVA_1_19_4", java), ("BEDROCK_R20_80", bedrock)):
+                output.mkdir()
+                request("convert", outputType=target, outputPath=str(output))
+            verify_java(java)
+            assert (bedrock / "db/CURRENT").is_file()
+            process.stdin.close()
+            assert process.wait(timeout=15) == 0
+    print("Schematic detection, preview, settings, and both exports passed through the desktop backend")
+
+
 if __name__ == "__main__":
     verify_schematics(sys.argv[1:])
+    verify_schematic_messenger(sys.argv[1:])

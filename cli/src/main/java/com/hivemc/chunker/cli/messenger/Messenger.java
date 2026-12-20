@@ -15,6 +15,7 @@ import com.hivemc.chunker.conversion.encoding.base.Converter;
 import com.hivemc.chunker.conversion.encoding.base.Version;
 import com.hivemc.chunker.conversion.encoding.base.reader.LevelReader;
 import com.hivemc.chunker.conversion.encoding.base.writer.LevelWriter;
+import com.hivemc.chunker.conversion.encoding.java.base.reader.SchematicLevelReader;
 import com.hivemc.chunker.conversion.encoding.preview.PreviewLevelWriter;
 import com.hivemc.chunker.conversion.encoding.settings.SettingsLevelWriter;
 import com.hivemc.chunker.conversion.intermediate.column.biome.ChunkerBiome;
@@ -67,7 +68,7 @@ public class Messenger {
                         DetectVersionRequest detectVersionRequest = (DetectVersionRequest) message;
                         WorldConverter emptyWorldConverter = new WorldConverter(detectVersionRequest.getAnonymousId());
 
-                        Optional<? extends LevelReader> reader = EncodingType.findReader(new File(detectVersionRequest.getInputPath()), emptyWorldConverter);
+                        Optional<? extends LevelReader> reader = findInputReader(new File(detectVersionRequest.getInputPath()), emptyWorldConverter);
                         if (reader.isPresent()) {
                             LevelReader levelReader = reader.get();
                             JsonObject response = new JsonObject();
@@ -97,14 +98,6 @@ public class Messenger {
                     case SETTINGS -> {
                         SettingsRequest settingsRequest = (SettingsRequest) message;
                         WorldConverter worldConverter = createWorldConverter(settingsRequest.getAnonymousId(), settingsRequest.getRequestId());
-                        boolean started = startConversionRequest(
-                                settingsRequest.getAnonymousId(),
-                                settingsRequest.getRequestId(),
-                                worldConverter,
-                                new File(settingsRequest.getInputPath()),
-                                new SettingsLevelWriter(new File(settingsRequest.getOutputPath()))
-                        );
-
                         // Turn off certain features for settings
                         worldConverter.setProcessLighting(false);
                         worldConverter.setProcessHeightMap(false);
@@ -113,6 +106,14 @@ public class Messenger {
                         worldConverter.setProcessEntities(false);
                         worldConverter.setProcessBiomes(false);
                         worldConverter.setProcessItems(false);
+
+                        boolean started = startConversionRequest(
+                                settingsRequest.getAnonymousId(),
+                                settingsRequest.getRequestId(),
+                                worldConverter,
+                                new File(settingsRequest.getInputPath()),
+                                new SettingsLevelWriter(new File(settingsRequest.getOutputPath()))
+                        );
 
                         // Write an error if it failed to start
                         if (!started) {
@@ -130,14 +131,6 @@ public class Messenger {
                     case PREVIEW -> {
                         PreviewRequest previewRequest = (PreviewRequest) message;
                         WorldConverter worldConverter = createWorldConverter(previewRequest.getAnonymousId(), previewRequest.getRequestId());
-                        boolean started = startConversionRequest(
-                                previewRequest.getAnonymousId(),
-                                previewRequest.getRequestId(),
-                                worldConverter,
-                                new File(previewRequest.getInputPath()),
-                                new PreviewLevelWriter(new File(previewRequest.getOutputPath()))
-                        );
-
                         Map<String, String> rawDimensionMapping = previewRequest.getInputToOutputDimension();
                         if (rawDimensionMapping != null && !rawDimensionMapping.isEmpty()) {
                             worldConverter.setDimensionMapping(rawDimensionMapping);
@@ -157,6 +150,14 @@ public class Messenger {
                         worldConverter.setProcessEntities(false);
                         worldConverter.setProcessBiomes(false);
                         worldConverter.setProcessItems(false);
+
+                        boolean started = startConversionRequest(
+                                previewRequest.getAnonymousId(),
+                                previewRequest.getRequestId(),
+                                worldConverter,
+                                new File(previewRequest.getInputPath()),
+                                new PreviewLevelWriter(new File(previewRequest.getOutputPath()))
+                        );
 
                         // Write an error if it failed to start
                         if (!started) {
@@ -465,6 +466,15 @@ public class Messenger {
         }
     }
 
+    private static Optional<? extends LevelReader> findInputReader(File input, Converter converter) {
+        if (!SchematicLevelReader.accepts(input)) return EncodingType.findReader(input, converter);
+        try {
+            return Optional.of(new SchematicLevelReader(input, converter));
+        } catch (IOException | IllegalArgumentException | ClassCastException e) {
+            return Optional.empty();
+        }
+    }
+
     /**
      * Get the supported biome identifiers for an input world.
      *
@@ -474,7 +484,7 @@ public class Messenger {
     public static JsonArray getBiomesForInput(String inputPath) {
         // Construct a reader for the input world
         WorldConverter worldConverter = new WorldConverter(UUID.randomUUID());
-        Optional<? extends LevelReader> reader = EncodingType.findReader(new File(inputPath), worldConverter);
+        Optional<? extends LevelReader> reader = findInputReader(new File(inputPath), worldConverter);
         if (reader.isEmpty()) return new JsonArray();
 
         // Collect the supported biome identifiers
@@ -546,8 +556,18 @@ public class Messenger {
      */
     public static boolean startConversionRequest(UUID sessionID, UUID taskID, WorldConverter worldConverter, File inputPath, LevelWriter writer) {
         // Detect the input reader
-        Optional<? extends LevelReader> reader = EncodingType.findReader(inputPath, worldConverter);
-        if (reader.isEmpty()) return false; // Shouldn't happen, but we should handle the case that it did
+        Optional<? extends LevelReader> reader = findInputReader(inputPath, worldConverter);
+        if (reader.isEmpty()) return false;
+
+        if (reader.get() instanceof SchematicLevelReader schematic) {
+            try {
+                schematic.configureTarget(writer);
+            } catch (IllegalArgumentException e) {
+                removeWorldConverter(sessionID, taskID);
+                write(new ErrorResponse(taskID, false, e.getMessage(), null, null, null));
+                return true; // This request already received an error response.
+            }
+        }
 
         TrackedTask<Void> environment = worldConverter.convert(reader.get(), writer);
 
