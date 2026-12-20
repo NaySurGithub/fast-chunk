@@ -10,6 +10,7 @@ import com.hivemc.chunker.conversion.WorldConverter;
 import com.hivemc.chunker.conversion.encoding.EncodingType;
 import com.hivemc.chunker.conversion.encoding.base.reader.LevelReader;
 import com.hivemc.chunker.conversion.encoding.base.writer.LevelWriter;
+import com.hivemc.chunker.conversion.encoding.java.base.reader.SchematicLevelReader;
 import com.hivemc.chunker.conversion.intermediate.column.biome.ChunkerBiome;
 import com.hivemc.chunker.conversion.intermediate.column.biome.ChunkerCustomBiome;
 import com.hivemc.chunker.conversion.intermediate.world.DimensionRegistry;
@@ -22,9 +23,11 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import picocli.CommandLine;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -57,7 +60,7 @@ public class CLI implements Runnable {
     @CommandLine.Option(
             names = {"--inputDirectory", "-i"},
             required = true,
-            description = "Directory to read the world from."
+            description = "A world directory or Sponge .schem file."
     )
     private File inputDirectory;
 
@@ -368,7 +371,18 @@ public class CLI implements Runnable {
             worldConverter.setAllowNBTCopying(keepOriginalNBT);
 
             // Create the reader (note: converter settings cannot be set after this point)
-            Optional<? extends LevelReader> reader = EncodingType.findReader(inputDirectory, worldConverter);
+            boolean schematic = inputDirectory.getName().toLowerCase(Locale.ROOT).endsWith(".schem")
+                    && !inputDirectory.isDirectory();
+            Optional<? extends LevelReader> reader;
+            if (schematic) {
+                try {
+                    reader = Optional.of(new SchematicLevelReader(inputDirectory, worldConverter));
+                } catch (IOException | IllegalArgumentException | ClassCastException e) {
+                    throw new IllegalArgumentException("Could not read " + inputDirectory.getName() + ": " + e.getMessage(), e);
+                }
+            } else {
+                reader = EncodingType.findReader(inputDirectory, worldConverter);
+            }
             if (reader.isEmpty()) {
                 System.err.println("Failed to find suitable reader for the world.");
                 return;
@@ -387,9 +401,10 @@ public class CLI implements Runnable {
                 return;
             }
             
+            if (reader.get() instanceof SchematicLevelReader schematicReader) schematicReader.configureTarget(writer.get());
             System.out.println(MessageFormat.format(
                     "Converting from {0} {1} to {2} {3}",
-                    reader.get().getEncodingType().getName(),
+                    schematic ? "Sponge schematic (Java)" : reader.get().getEncodingType().getName(),
                     reader.get().getVersion(),
                     writer.get().getEncodingType().getName(),
                     writer.get().getVersion()

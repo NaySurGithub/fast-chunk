@@ -1,0 +1,103 @@
+"""Exercise Sponge schematic imports through the portable world's CLI."""
+import gzip
+from pathlib import Path
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zlib
+
+from world_parity import compound, integer, item, sequence, tag, text
+
+
+def schematic(layout, truncated=False):
+    width, height, length = 17, 18, 19
+    count = width * height * length
+    blocks = b"\x82\x01" + bytes(count - 2) + b"\x03"
+    if truncated:
+        blocks = blocks[:-1]
+    palette = compound("Palette", integer("minecraft:air", 0), integer("minecraft:diamond_block", 130),
+                       integer("minecraft:chest[facing=west,type=single,waterlogged=false]", 3))
+    contents = sequence("Items", 10, item(3337, "apple", 3, 0))
+    chest = (text("Id", "minecraft:chest")
+             + tag(11, "Pos", struct.pack(">Iiii", 3, width - 1, height - 1, length - 1))
+             + (compound("Data", contents) if layout == 3 else contents) + b"\0")
+    block_entities = sequence("BlockEntities", 10, chest)
+    facing = tag(1, "Facing", b"\x02")
+    frame = (text("Id", "minecraft:item_frame")
+             + sequence("Pos", 6, *(struct.pack(">d", value) for value in (4.5, 2.5, 7.5)))
+             + (compound("Data", facing) if layout == 3 else facing) + b"\0")
+    common = [integer("Version", layout), integer("DataVersion", 3337),
+              tag(2, "Width", struct.pack(">h", width)), tag(2, "Height", struct.pack(">h", height)),
+              tag(2, "Length", struct.pack(">h", length)), compound("Metadata", text("Name", "Schematic test")),
+              tag(11, "Offset", struct.pack(">Iiii", 3, -18, 33, -5)),
+              sequence("Entities", 10, frame)]
+    if layout == 3:
+        data = (compound("Blocks", palette, tag(7, "Data", struct.pack(">I", len(blocks)) + blocks), block_entities),
+                compound("Biomes", compound("Palette", integer("minecraft:desert", 0)),
+                         tag(7, "Data", struct.pack(">I", count) + bytes(count))))
+        return compound("", compound("Schematic", *common, *data))
+    area = width * length
+    return compound("Schematic", *common, palette, tag(7, "BlockData", struct.pack(">I", len(blocks)) + blocks),
+                    block_entities, compound("BiomePalette", integer("minecraft:desert", 0)),
+                    tag(7, "BiomeData", struct.pack(">I", area) + bytes(area)))
+
+
+def anvil_chunk(world, x, z, directory="region"):
+    with (world / directory / "r.0.0.mca").open("rb") as region:
+        region.seek((x + 32 * z) * 4)
+        location = struct.unpack(">I", region.read(4))[0]
+        assert location
+        region.seek((location >> 8) * 4096)
+        size, encoding = struct.unpack(">IB", region.read(5))
+        data = region.read(size - 1)
+    if encoding == 2:
+        return zlib.decompress(data)
+    if encoding == 1:
+        return gzip.decompress(data)
+    raise AssertionError(f"Unexpected Anvil compression {encoding}")
+
+
+def verify_java(world):
+    origin = anvil_chunk(world, 0, 0)
+    corner = anvil_chunk(world, 1, 1)
+    assert b"minecraft:diamond_block" in origin
+    assert b"minecraft:desert" in origin
+    assert b"minecraft:chest" in corner and b"minecraft:apple" in corner
+    assert integer("x", 16) in corner and integer("y", 17) in corner and integer("z", 18) in corner
+    assert b"minecraft:item_frame" in anvil_chunk(world, 0, 0, directory="entities")
+
+
+def verify_schematics(command, environment=None):
+    with TemporaryDirectory(prefix="Fast-chunk schematic ") as directory:
+        work = Path(directory)
+        for layout in (2, 3):
+            source = work / f"Selection {layout}.schem"
+            source.write_bytes(gzip.compress(schematic(layout)))
+            java = work / f"Java {layout}"
+            bedrock = work / f"Bedrock {layout}"
+            roundtrip = work / f"Bedrock blocks {layout}"
+            for original, target, output in (
+                (source, "JAVA_1_19_4", java),
+                (source, "BEDROCK_1_20_80", bedrock),
+                (bedrock, "JAVA_1_19_4", roundtrip),
+            ):
+                result = subprocess.run([*command, "-i", original, "-f", target, "-o", output],
+                                        env=environment, capture_output=True)
+                if result.returncode:
+                    raise RuntimeError((result.stdout + result.stderr).decode("utf-8", errors="replace"))
+            verify_java(java)
+            assert (bedrock / "db/CURRENT").is_file()
+            verify_java(roundtrip)
+
+        malformed = work / "Truncated.schem"
+        malformed.write_bytes(gzip.compress(schematic(3, truncated=True)))
+        rejected = work / "Rejected"
+        result = subprocess.run([*command, "-i", malformed, "-f", "JAVA_1_19_4", "-o", rejected],
+                                env=environment, capture_output=True)
+        assert result.returncode != 0 and not rejected.exists()
+    print("Sponge .schem versions 2 and 3 converted to Java and Bedrock successfully")
+
+
+if __name__ == "__main__":
+    verify_schematics(sys.argv[1:])

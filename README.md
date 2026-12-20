@@ -233,6 +233,23 @@ mangrove slabs, preserving log axes, slab positions and liquid layers.
 The desktop conversion tests also compare missing identifier diagnostics with
 Chunker on the complete Java 1.12.2, 1.16.5, 1.19.4 and 1.20.5 worlds.
 
+### Import a Sponge schematic
+
+Pass a WorldEdit or Sponge `.schem` file to `--inputDirectory` (or `-i`).
+Fast-chunk supports Sponge versions 2 and 3 with Java 1.13 or newer block
+states. It places the selection at the origin of a new creative void world.
+The file's paste offset is ignored for standalone world creation. Blocks,
+biomes, block entities and entities go through the standard Chunker mappings
+for the selected output version.
+
+```sh
+fast-chunk -i "Build.schem" -f JAVA_1_19_4 -o "Java World"
+fast-chunk -i "Build.schem" -f BEDROCK_1_20_80 -o "Bedrock World"
+```
+
+See the [Sponge schematic specification](https://github.com/SpongePowered/Schematic-Specification)
+for the supported file layout.
+
 ### Portable CLI releases
 
 Download the ZIP for Windows x64 or the tar.gz archive for Linux x64 and

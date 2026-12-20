@@ -34,6 +34,10 @@ jobs:
         if: runner.os == 'Linux'
         run: ./gradlew :cli:build --console=plain
 
+      - name: Test Sponge schematic imports
+        if: runner.os == 'Linux'
+        run: python -u native/tests/schematic_test.py java -jar "$(find cli/build/libs -maxdepth 1 -name 'chunker-cli-*.jar' ! -name '*-unshaded.jar' -print -quit)"
+
       - name: Build the native converter
         shell: bash
         run: |
