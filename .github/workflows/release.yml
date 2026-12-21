@@ -170,7 +170,7 @@ jobs:
           tar -xf native/build/release-profiles/profiles.tar -C native/build/package
           rm native/build/release-profiles/profiles.tar
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
 
