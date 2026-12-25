@@ -25,6 +25,7 @@ import com.hivemc.chunker.conversion.intermediate.level.ChunkerLevelSettings;
 import com.hivemc.chunker.conversion.intermediate.world.ChunkerWorld;
 import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import com.hivemc.chunker.mapping.identifier.Identifier;
+import com.hivemc.chunker.nbt.io.Reader;
 import com.hivemc.chunker.nbt.tags.Tag;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
 import com.hivemc.chunker.nbt.tags.primitive.DoubleTag;
@@ -33,7 +34,10 @@ import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -45,6 +49,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
+import java.util.zip.GZIPInputStream;
 
 /** Imports Sponge schematics into the normal world conversion pipeline. */
 public final class SchematicLevelReader implements LevelReader {
@@ -67,7 +72,7 @@ public final class SchematicLevelReader implements LevelReader {
     }
 
     public SchematicLevelReader(File file, Converter converter) throws IOException {
-        var document = Tag.readGZipJavaNBT(file);
+        var document = readDocument(file);
         if (document == null) throw new IllegalArgumentException("Empty Sponge schematic.");
         var root = document.getCompound("Schematic", document);
         int layout = root.getInt("Version");
@@ -135,6 +140,18 @@ public final class SchematicLevelReader implements LevelReader {
             data.put("Pos", pos);
             add(entities, ((int) Math.floor(pos.get(0).getValue())) >> 4,
                     ((int) Math.floor(pos.get(2).getValue())) >> 4, data);
+        }
+    }
+
+    // A schematic stores every block in one array, so the limit used for chunk data does not apply.
+    private static CompoundTag readDocument(File file) throws IOException {
+        try (var input = new BufferedInputStream(new FileInputStream(file))) {
+            input.mark(2);
+            boolean gzip = input.read() == 0x1f && input.read() == 0x8b;
+            input.reset();
+            var data = new DataInputStream(gzip ? new BufferedInputStream(new GZIPInputStream(input)) : input);
+            var document = Tag.decodeNamed(Reader.toJavaReader(data, Integer.MAX_VALUE - 8), CompoundTag.class);
+            return document == null ? null : document.tag();
         }
     }
 

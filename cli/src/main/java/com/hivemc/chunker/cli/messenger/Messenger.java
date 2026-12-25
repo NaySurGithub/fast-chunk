@@ -68,7 +68,14 @@ public class Messenger {
                         DetectVersionRequest detectVersionRequest = (DetectVersionRequest) message;
                         WorldConverter emptyWorldConverter = new WorldConverter(detectVersionRequest.getAnonymousId());
 
-                        Optional<? extends LevelReader> reader = findInputReader(new File(detectVersionRequest.getInputPath()), emptyWorldConverter);
+                        Optional<? extends LevelReader> reader = Optional.empty();
+                        String error = "World format is not supported.";
+                        try {
+                            reader = openInputReader(new File(detectVersionRequest.getInputPath()), emptyWorldConverter);
+                        } catch (IllegalArgumentException e) {
+                            e.printStackTrace();
+                            error = e.getMessage();
+                        }
                         if (reader.isPresent()) {
                             LevelReader levelReader = reader.get();
                             JsonObject response = new JsonObject();
@@ -88,7 +95,7 @@ public class Messenger {
                             write(new ErrorResponse(
                                     message.getRequestId(),
                                     false,
-                                    "World format is not supported.",
+                                    error,
                                     "",
                                     null,
                                     null
@@ -466,11 +473,20 @@ public class Messenger {
         }
     }
 
-    private static Optional<? extends LevelReader> findInputReader(File input, Converter converter) {
+    private static Optional<? extends LevelReader> openInputReader(File input, Converter converter) {
         if (!SchematicLevelReader.accepts(input)) return EncodingType.findReader(input, converter);
         try {
             return Optional.of(new SchematicLevelReader(input, converter));
-        } catch (IOException | IllegalArgumentException | ClassCastException e) {
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalArgumentException("Could not read " + input.getName() + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static Optional<? extends LevelReader> findInputReader(File input, Converter converter) {
+        try {
+            return openInputReader(input, converter);
+        } catch (IllegalArgumentException e) {
+            e.printStackTrace();
             return Optional.empty();
         }
     }

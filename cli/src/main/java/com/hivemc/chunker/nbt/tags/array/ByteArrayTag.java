@@ -79,7 +79,7 @@ public class ByteArrayTag extends Tag<byte[]> {
     @Override
     public void decodeValue(Reader reader) throws IOException {
         int length = reader.readInt();
-        if (length < 0 || length > MAX_ARRAY_LENGTH)
+        if (length < 0 || length > reader.maxByteArrayLength())
             throw new IllegalArgumentException("Could not read array with length " + length);
 
         // Create the array and read it

@@ -12,8 +12,8 @@ from uuid import uuid4
 from world_parity import compound, integer, item, sequence, tag, text
 
 
-def schematic(layout, truncated=False):
-    width, height, length = 17, 18, 19
+def schematic(layout, truncated=False, size=(17, 18, 19)):
+    width, height, length = size
     count = width * height * length
     blocks = b"\x82\x01" + bytes(count - 2) + b"\x03"
     if truncated:
@@ -60,25 +60,31 @@ def anvil_chunk(world, x, z, directory="region"):
     raise AssertionError(f"Unexpected Anvil compression {encoding}")
 
 
-def verify_java(world):
+# Real builds exceed the 65,536-entry limit that applies to arrays in chunk data.
+LARGE = (100, 60, 90)
+
+
+def verify_java(world, size=(17, 18, 19)):
+    x, y, z = (value - 1 for value in size)
     origin = anvil_chunk(world, 0, 0)
-    corner = anvil_chunk(world, 1, 1)
+    corner = anvil_chunk(world, x >> 4, z >> 4)
     assert b"minecraft:diamond_block" in origin
     assert b"minecraft:desert" in origin
     assert b"minecraft:chest" in corner and b"minecraft:apple" in corner
-    assert integer("x", 16) in corner and integer("y", 17) in corner and integer("z", 18) in corner
+    assert integer("x", x) in corner and integer("y", y) in corner and integer("z", z) in corner
     assert b"minecraft:item_frame" in anvil_chunk(world, 0, 0, directory="entities")
 
 
 def verify_schematics(command, environment=None):
     with TemporaryDirectory(prefix="Fast-chunk schematic ") as directory:
         work = Path(directory)
-        for layout in (2, 3):
-            source = work / f"Selection {layout}.schem"
-            source.write_bytes(gzip.compress(schematic(layout)))
-            java = work / f"Java {layout}"
-            bedrock = work / f"Bedrock {layout}"
-            roundtrip = work / f"Bedrock blocks {layout}"
+        for layout, size in ((2, (17, 18, 19)), (3, (17, 18, 19)), (2, LARGE), (3, LARGE)):
+            name = f"{layout} {size[0]}"
+            source = work / f"Selection {name}.schem"
+            source.write_bytes(gzip.compress(schematic(layout, size=size)))
+            java = work / f"Java {name}"
+            bedrock = work / f"Bedrock {name}"
+            roundtrip = work / f"Bedrock blocks {name}"
             for original, target, output in (
                 (source, "JAVA_1_19_4", java),
                 (source, "BEDROCK_1_20_80", bedrock),
@@ -88,9 +94,9 @@ def verify_schematics(command, environment=None):
                                         env=environment, capture_output=True)
                 if result.returncode:
                     raise RuntimeError((result.stdout + result.stderr).decode("utf-8", errors="replace"))
-            verify_java(java)
+            verify_java(java, size)
             assert (bedrock / "db/CURRENT").is_file()
-            verify_java(roundtrip)
+            verify_java(roundtrip, size)
 
         malformed = work / "Truncated.schem"
         malformed.write_bytes(gzip.compress(schematic(3, truncated=True)))
@@ -105,7 +111,9 @@ def verify_schematic_messenger(command, environment=None):
     with TemporaryDirectory(prefix="Fast-chunk desktop schematic ") as directory:
         work = Path(directory)
         source = work / "Selection.schem"
-        source.write_bytes(gzip.compress(schematic(3)))
+        source.write_bytes(gzip.compress(schematic(3, size=LARGE)))
+        malformed = work / "Truncated.schem"
+        malformed.write_bytes(gzip.compress(schematic(3, truncated=True)))
         with subprocess.Popen([*command, "messenger"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, encoding="utf-8", env=environment) as process:
             anonymous_id = str(uuid4())
@@ -126,6 +134,13 @@ def verify_schematic_messenger(command, environment=None):
                         return message["output"]
                 raise RuntimeError(f"The desktop backend stopped during {kind}")
 
+            try:
+                request("detect_version", inputPath=str(malformed))
+            except RuntimeError as error:
+                assert "Could not read Truncated.schem" in str(error)
+            else:
+                raise AssertionError("A truncated schematic was accepted")
+
             detected = request("detect_version")
             assert detected["input"]["id"] == "JAVA_1_19_4"
             assert {writer["id"] for writer in detected["writers"]} >= {"JAVA_1_19_4", "BEDROCK_R20_80"}
@@ -138,7 +153,7 @@ def verify_schematic_messenger(command, environment=None):
             for target, output in (("JAVA_1_19_4", java), ("BEDROCK_R20_80", bedrock)):
                 output.mkdir()
                 request("convert", outputType=target, outputPath=str(output))
-            verify_java(java)
+            verify_java(java, LARGE)
             assert (bedrock / "db/CURRENT").is_file()
             process.stdin.close()
             assert process.wait(timeout=15) == 0

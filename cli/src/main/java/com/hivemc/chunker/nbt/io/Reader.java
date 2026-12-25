@@ -1,5 +1,6 @@
 package com.hivemc.chunker.nbt.io;
 
+import com.hivemc.chunker.nbt.tags.array.ByteArrayTag;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.DataInput;
@@ -31,6 +32,22 @@ public interface Reader {
     }
 
     /**
+     * Create a Java edition based reader which accepts byte arrays larger than those found in world files.
+     *
+     * @param dataInput          the data input to use as the source.
+     * @param maxByteArrayLength the maximum number of bytes in a byte array tag.
+     * @return a reader which wraps the DataInput.
+     */
+    static Reader toJavaReader(DataInput dataInput, int maxByteArrayLength) {
+        return new DataInputReaderJava(dataInput) {
+            @Override
+            public int maxByteArrayLength() {
+                return maxByteArrayLength;
+            }
+        };
+    }
+
+    /**
      * Create a little endian based reader from a DataInput.
      *
      * @param dataInput the data input to use as the source.
@@ -48,6 +65,15 @@ public interface Reader {
      */
     static Reader toBedrockReader(DataInput dataInput) {
         return toLittleEndianReader(dataInput); // Bedrock uses Little Endian
+    }
+
+    /**
+     * Get the largest byte array this reader accepts, which guards against allocating memory for corrupt lengths.
+     *
+     * @return the maximum number of bytes in a byte array tag.
+     */
+    default int maxByteArrayLength() {
+        return ByteArrayTag.MAX_ARRAY_LENGTH;
     }
 
     /**
