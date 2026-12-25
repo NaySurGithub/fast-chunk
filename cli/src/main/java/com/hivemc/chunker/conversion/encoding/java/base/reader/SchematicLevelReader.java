@@ -8,6 +8,8 @@ import com.hivemc.chunker.conversion.encoding.base.reader.RegionBatchReader;
 import com.hivemc.chunker.conversion.encoding.base.writer.LevelWriter;
 import com.hivemc.chunker.conversion.encoding.java.JavaDataVersion;
 import com.hivemc.chunker.conversion.encoding.java.JavaEncoders;
+import com.hivemc.chunker.conversion.encoding.java.base.resolver.blockentity.legacy.JavaLegacyBlockEntityResolver;
+import com.hivemc.chunker.conversion.encoding.java.base.resolver.entity.legacy.JavaLegacyEntityTypeResolver;
 import com.hivemc.chunker.conversion.handlers.ColumnConversionHandler;
 import com.hivemc.chunker.conversion.handlers.LevelConversionHandler;
 import com.hivemc.chunker.conversion.handlers.WorldConversionHandler;
@@ -27,11 +29,15 @@ import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import com.hivemc.chunker.mapping.identifier.Identifier;
 import com.hivemc.chunker.nbt.io.Reader;
 import com.hivemc.chunker.nbt.tags.Tag;
+import com.hivemc.chunker.nbt.tags.array.ByteArrayTag;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
+import com.hivemc.chunker.nbt.tags.collection.ListTag;
 import com.hivemc.chunker.nbt.tags.primitive.DoubleTag;
 import com.hivemc.chunker.nbt.tags.primitive.IntTag;
 import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
+import com.hivemc.chunker.util.ByteUtil;
+import com.hivemc.chunker.util.LegacyIdentifier;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
 import java.io.BufferedInputStream;
@@ -51,7 +57,7 @@ import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 import java.util.zip.GZIPInputStream;
 
-/** Imports Sponge schematics into the normal world conversion pipeline. */
+/** Imports Sponge and MCEdit schematics into the normal world conversion pipeline. */
 public final class SchematicLevelReader implements LevelReader {
     private final JavaLevelReader javaReader;
     private final String name;
@@ -68,20 +74,26 @@ public final class SchematicLevelReader implements LevelReader {
     private int topY;
 
     public static boolean accepts(File input) {
-        return !input.isDirectory() && input.getName().toLowerCase(Locale.ROOT).endsWith(".schem");
+        String name = input.getName().toLowerCase(Locale.ROOT);
+        return !input.isDirectory() && (name.endsWith(".schem") || name.endsWith(".schematic"));
     }
 
     public SchematicLevelReader(File file, Converter converter) throws IOException {
         var document = readDocument(file);
-        if (document == null) throw new IllegalArgumentException("Empty Sponge schematic.");
+        if (document == null) throw new IllegalArgumentException("Empty schematic.");
         var root = document.getCompound("Schematic", document);
-        int layout = root.getInt("Version");
-        if (layout != 2 && layout != 3) {
-            throw new IllegalArgumentException("Expected a Sponge .schem file in format version 2 or 3.");
+        // MCEdit files hold numeric block IDs, and are recognised by content as either extension may be used.
+        boolean legacy = root.get("Blocks") instanceof ByteArrayTag;
+        int layout = legacy ? 0 : root.getInt("Version", 0);
+        if (!legacy && layout != 2 && layout != 3) {
+            throw new IllegalArgumentException("Expected an MCEdit schematic or a Sponge schematic in format version 2 or 3.");
+        }
+        if (legacy && root.getString("Materials", "Alpha").equals("Pocket")) {
+            throw new IllegalArgumentException("MCEdit schematics made from Pocket Edition worlds are not supported.");
         }
 
-        int dataVersion = root.getInt("DataVersion");
-        if (dataVersion < JavaDataVersion.V1_13.getDataVersion()) {
+        int dataVersion = legacy ? JavaDataVersion.V1_12_2.getDataVersion() : root.getInt("DataVersion");
+        if (!legacy && dataVersion < JavaDataVersion.V1_13.getDataVersion()) {
             throw new IllegalArgumentException("Expected a schematic with Minecraft Java 1.13 or newer block states.");
         }
         var version = JavaDataVersion.getNearestVersion(dataVersion);
@@ -89,13 +101,14 @@ public final class SchematicLevelReader implements LevelReader {
                 .construct(file.getAbsoluteFile().getParentFile(), version.getVersion(), converter);
         String filename = file.getName();
         var metadata = root.getCompound("Metadata");
-        String basename = filename.substring(0, filename.length() - ".schem".length());
+        String basename = filename.substring(0, filename.lastIndexOf('.'));
         name = metadata == null ? basename : metadata.getString("Name", basename);
-        width = Short.toUnsignedInt(root.getShort("Width"));
-        height = Short.toUnsignedInt(root.getShort("Height"));
-        length = Short.toUnsignedInt(root.getShort("Length"));
+        width = size(root, "Width");
+        height = size(root, "Height");
+        length = size(root, "Length");
         long volume = (long) width * height * length;
-        if (volume == 0 || volume > Integer.MAX_VALUE || height > 384) {
+        if (width <= 0 || height <= 0 || length <= 0 || width > 65535 || length > 65535
+                || volume > Integer.MAX_VALUE || height > 384) {
             throw new IllegalArgumentException("Schematic dimensions exceed the supported world size.");
         }
 
@@ -103,44 +116,141 @@ public final class SchematicLevelReader implements LevelReader {
         // meaningful when pasting relative to an existing location.
         boolean nested = layout == 3;
         var blockContainer = nested ? root.getCompound("Blocks") : root;
-        blocks = blockContainer == null ? null : readPalette(blockContainer.getCompound("Palette"),
+        blocks = legacy ? readLegacyBlocks(root, (int) volume) : blockContainer == null ? null : readPalette(blockContainer.getCompound("Palette"),
                 blockContainer.getByteArray(nested ? "Data" : "BlockData"), (int) volume,
                 state -> javaReader.resolvers.readBlockIdentifier(blockIdentifier(state)));
         var biomeContainer = nested ? root.getCompound("Biomes") : root;
         var biomeBytes = biomeContainer == null ? null : biomeContainer.getByteArray(nested ? "Data" : "BiomeData", null);
         volumetricBiomes = nested;
-        biomes = biomeBytes == null ? null : readPalette(biomeContainer.getCompound(nested ? "Palette" : "BiomePalette"),
+        biomes = legacy ? readLegacyBiomes(root) : biomeBytes == null ? null : readPalette(biomeContainer.getCompound(nested ? "Palette" : "BiomePalette"),
                 biomeBytes, nested ? (int) volume : width * length,
                 biome -> javaReader.resolvers.readBiome(qualified(biome), Dimension.OVERWORLD));
 
         if (blockContainer != null) {
-            var entries = blockContainer.getList("BlockEntities", CompoundTag.class, null);
+            var entries = blockContainer.getList(legacy ? "TileEntities" : "BlockEntities", CompoundTag.class, null);
             if (entries != null) for (var entry : entries) {
-                int[] pos = entry.getIntArray("Pos");
+                if (legacy && !entry.contains("id")) continue;
+                int[] pos = legacy ? new int[]{entry.getInt("x"), entry.getInt("y"), entry.getInt("z")} : entry.getIntArray("Pos");
                 if (pos.length != 3 || pos[0] < 0 || pos[0] >= width || pos[1] < 0 || pos[1] >= height
                         || pos[2] < 0 || pos[2] >= length) {
                     throw new IllegalArgumentException("Schematic block entity lies outside the selection.");
                 }
-                var data = payload(entry, nested);
+                var data = legacy ? legacyBlockEntity(entry) : payload(entry, nested);
                 data.put("x", pos[0]);
                 data.put("y", pos[1]);
                 data.put("z", pos[2]);
                 add(blockEntities, pos[0] >> 4, pos[2] >> 4, data);
             }
         }
+        int[] origin = legacy
+                ? new int[]{root.getInt("WEOriginX", 0), root.getInt("WEOriginY", 0), root.getInt("WEOriginZ", 0)}
+                : root.getIntArray("Offset", new int[3]);
+        if (origin.length != 3) origin = new int[3];
         var entries = root.getList("Entities", CompoundTag.class, null);
         if (entries != null) for (var entry : entries) {
+            if (legacy && !entry.contains("id")) continue;
             var pos = entry.getList("Pos", DoubleTag.class, null);
             if (pos == null || pos.size() != 3 || !Double.isFinite(pos.get(0).getValue())
                     || !Double.isFinite(pos.get(1).getValue()) || !Double.isFinite(pos.get(2).getValue())
                     || Math.abs(pos.get(0).getValue()) >= 30_000_000 || Math.abs(pos.get(2).getValue()) >= 30_000_000) {
                 throw new IllegalArgumentException("Invalid schematic entity position.");
             }
-            var data = payload(entry, nested);
-            data.put("Pos", pos);
-            add(entities, ((int) Math.floor(pos.get(0).getValue())) >> 4,
-                    ((int) Math.floor(pos.get(2).getValue())) >> 4, data);
+            var data = legacy ? copy(entry) : payload(entry, nested);
+            if (legacy) data.put("id", modernEntity(entry.getString("id")));
+            double[] position = {pos.get(0).getValue(), pos.get(1).getValue(), pos.get(2).getValue()};
+            place(data, position, origin);
+            add(entities, ((int) Math.floor(position[0])) >> 4, ((int) Math.floor(position[2])) >> 4, data);
         }
+    }
+
+    private static int size(CompoundTag root, String name) {
+        // Some editors store the size as an integer instead of an unsigned short.
+        Tag<?> tag = root.get(name);
+        return tag instanceof IntTag integer ? integer.getValue() : Short.toUnsignedInt(root.getShort(name));
+    }
+
+    private PaletteData<ChunkerBlockIdentifier> readLegacyBlocks(CompoundTag root, int count) {
+        byte[] ids = root.getByteArray("Blocks");
+        byte[] data = root.getByteArray("Data", null);
+        byte[] high = root.getByteArray("AddBlocks", null);
+        if (ids.length < count || data != null && data.length < count) {
+            throw new IllegalArgumentException("Missing or truncated schematic block data.");
+        }
+        // Like chunk data, the upper four bits of two block IDs are packed into each extra byte.
+        IntUnaryOperator states = index -> {
+            int extra = high == null || index >> 1 >= high.length ? 0
+                    : ByteUtil.getNibbleFromByte(high[index >> 1], (index & 1) == 0) & 15;
+            return extra << 12 | (ids[index] & 255) << 4 | (data == null ? 0 : data[index] & 15);
+        };
+        var entries = new Int2ObjectOpenHashMap<ChunkerBlockIdentifier>();
+        for (int i = 0; i < count; i++) {
+            int state = states.applyAsInt(i);
+            if (!entries.containsKey(state)) {
+                entries.put(state, javaReader.resolvers.readBlock(new LegacyIdentifier(state >> 4, (byte) (state & 15))));
+            }
+        }
+        return new PaletteData<>(entries, states);
+    }
+
+    private PaletteData<ChunkerBiome> readLegacyBiomes(CompoundTag root) {
+        Tag<?> tag = root.get("Biomes");
+        if (!(tag instanceof ByteArrayTag array) || array.length() != width * length) return null;
+        byte[] ids = array.getValue();
+        var entries = new Int2ObjectOpenHashMap<ChunkerBiome>();
+        for (byte id : ids) {
+            int key = id & 255;
+            if (!entries.containsKey(key)) entries.put(key, javaReader.resolvers.readBiome(key, Dimension.OVERWORLD));
+        }
+        return new PaletteData<>(entries, index -> ids[index] & 255);
+    }
+
+    // Files saved before Java 1.11 use the older names for block entities and entities.
+    private CompoundTag legacyBlockEntity(CompoundTag entry) {
+        var data = copy(entry);
+        String id = entry.getString("id");
+        data.put("id", JavaLegacyBlockEntityResolver.OLD_TO_NEW_ID.forward().getOrDefault(id, id));
+        var spawn = entry.getCompound("SpawnData");
+        String spawned = spawn == null ? null : spawn.getString("id", null);
+        if (spawned == null) spawned = entry.getString("EntityId", null);
+        if (spawned != null) {
+            spawn = spawn == null ? new CompoundTag(1) : copy(spawn);
+            spawn.put("id", modernEntity(spawned));
+            data.put("SpawnData", spawn);
+        }
+        return data;
+    }
+
+    private String modernEntity(String id) {
+        return new JavaLegacyEntityTypeResolver(javaReader.getVersion()).to(id)
+                .flatMap(javaReader.resolvers.entityTypeResolver()::from).orElse(id);
+    }
+
+    private void place(CompoundTag data, double[] position, int[] origin) {
+        // WorldEdit saves entities at their original world position, while other editors make it relative.
+        boolean absolute = !inside(position, new int[3]) && inside(position, origin);
+        int[] attached = data.getIntArray("block_pos", null);
+        data.remove("block_pos");
+        for (int axis = 0; axis < 3; axis++) {
+            int shift = absolute ? origin[axis] : 0;
+            position[axis] -= shift;
+            // The block a hanging entity occupies may still refer to the original world.
+            String key = "Tile" + "XYZ".charAt(axis);
+            Tag<?> tile = data.get(key);
+            if (attached != null && attached.length == 3 || tile instanceof IntTag) {
+                int block = (tile instanceof IntTag integer ? integer.getValue() : attached[axis]) - shift;
+                data.put(key, Math.abs(block + 0.5 - position[axis]) <= 2 ? block : (int) Math.floor(position[axis]));
+            }
+        }
+        data.put("Pos", new ListTag<>(List.of(new DoubleTag(position[0]), new DoubleTag(position[1]), new DoubleTag(position[2]))));
+    }
+
+    private boolean inside(double[] position, int[] origin) {
+        int[] size = {width, height, length};
+        for (int axis = 0; axis < 3; axis++) {
+            double relative = position[axis] - origin[axis];
+            if (relative < -1 || relative > size[axis] + 1) return false;
+        }
+        return true;
     }
 
     // A schematic stores every block in one array, so the limit used for chunk data does not apply.
@@ -300,10 +410,15 @@ public final class SchematicLevelReader implements LevelReader {
         columns.computeIfAbsent(new ChunkCoordPair(x, z), ignored -> new ArrayList<>()).add(data);
     }
 
-    private static CompoundTag payload(CompoundTag entry, boolean nested) {
-        var data = nested ? entry.getCompound("Data", new CompoundTag(4)) : entry;
+    private static CompoundTag copy(CompoundTag data) {
         var result = new CompoundTag(data.size() + 4);
         data.forEach(tag -> result.put(tag.getKey(), tag.getValue()));
+        return result;
+    }
+
+    private static CompoundTag payload(CompoundTag entry, boolean nested) {
+        var data = nested ? entry.getCompound("Data", new CompoundTag(4)) : entry;
+        var result = copy(data);
         result.remove("Id");
         result.put("id", qualified(entry.getString("Id")));
         return result;

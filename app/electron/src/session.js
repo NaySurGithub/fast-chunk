@@ -452,7 +452,7 @@ export class Session {
         this._schematicPath = undefined;
         try {
             pathStat = await fs.stat(inputPath);
-            if (pathStat.isFile() && path.extname(inputPath).toLowerCase() === ".schem") {
+            if (pathStat.isFile() && [".schem", ".schematic"].includes(path.extname(inputPath).toLowerCase())) {
                 const staged = path.join(worldInputPath, path.basename(inputPath));
                 await fs.copyFile(inputPath, staged);
                 this._schematicPath = staged;

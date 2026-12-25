@@ -55,14 +55,14 @@ function createSession(id) {
     return {session, messages, java};
 }
 
-test("the desktop stages a schematic and uses it for detection, preview, and export", async () => {
-    const {session, java} = createSession("schematic");
-    const file = join(temp, "My build.SCHEM");
+for (const name of ["My build.SCHEM", "Old build.schematic"]) test(`the desktop stages ${name} and uses it for detection, preview, and export`, async () => {
+    const {session, java} = createSession(name);
+    const file = join(temp, name);
     await writeFile(file, "Sponge schematic");
     state.convertNative = async () => assert.fail("Schematic files must go through the schematic reader");
 
     await session.selectWorld(file, "select");
-    const staged = join(temp, "chunker-electron", "schematic", "input", "My build.SCHEM");
+    const staged = join(temp, "chunker-electron", name, "input", name);
     assert.equal(java[0].request.type, "detect_version");
     assert.equal(java[0].request.inputPath, staged);
     const selection = await java[0].finish({output: {input: {id: "JAVA_1_19_4"}}});

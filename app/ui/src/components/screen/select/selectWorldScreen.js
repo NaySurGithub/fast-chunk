@@ -12,7 +12,7 @@ let jokes = [
     "Did you hear about the Minecraft movie? It's gonna be a blockbuster."
 ];
 
-const supportedExtensions = [".zip", ".mcworld", ".mctemplate", ".tar", ".tar.gz", ".tgz", ".tar.br", ".tbr", ".schem"];
+const supportedExtensions = [".zip", ".mcworld", ".mctemplate", ".tar", ".tar.gz", ".tgz", ".tar.br", ".tbr", ".schem", ".schematic"];
 
 export class SelectWorldScreen extends BaseScreen {
     state = {
@@ -219,7 +219,7 @@ export class SelectWorldScreen extends BaseScreen {
         // Check selected type (if it's a file)
         let name = this.state.filePath.toLowerCase();
         if (!this.state.filePathDirectory && !supportedExtensions.some(extension => name.endsWith(extension))) {
-            self.app.showError("Failed to load world", "Choose a world archive or a Sponge .schem file.", undefined, undefined, false);
+            self.app.showError("Failed to load world", "Choose a world archive or a .schem or .schematic file.", undefined, undefined, false);
             return;
         }
 
@@ -333,7 +333,7 @@ export class SelectWorldScreen extends BaseScreen {
                             </button>
                             <button onClick={this.showFileBrowser} className="gray_box">
                                 Select archive or schematic
-                                <span>Supported types: .zip, .mcworld, .mctemplate, .tar, .schem</span>
+                                <span>Supported types: .zip, .mcworld, .mctemplate, .tar, .schem, .schematic</span>
                             </button>
                         </div>
                     </div>
@@ -344,7 +344,7 @@ export class SelectWorldScreen extends BaseScreen {
                             className={"gray_box drag_box" + (this.state.draggingOverBox ? " dragged_over" : "")}
                             onDrop={this.onDrop} onDragOver={this.onDragBoxOver} onDragLeave={this.onDragBoxStop}>
                             Drop your worlds here!
-                            <span>Supported types: .zip, .mcworld, .mctemplate, .tar, .schem and directories</span>
+                            <span>Supported types: .zip, .mcworld, .mctemplate, .tar, .schem, .schematic and directories</span>
                         </button>
                     </div>
                 }

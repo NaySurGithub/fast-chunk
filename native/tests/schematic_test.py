@@ -1,4 +1,4 @@
-"""Exercise Sponge schematic imports through the portable world's CLI."""
+"""Exercise Sponge and MCEdit schematic imports through the portable world's CLI."""
 import gzip
 import json
 from pathlib import Path
@@ -45,6 +45,27 @@ def schematic(layout, truncated=False, size=(17, 18, 19)):
                     tag(7, "BiomeData", struct.pack(">I", area) + bytes(area)))
 
 
+def mcedit_schematic(size, relative):
+    """Build an MCEdit file with the names used before Java 1.11 and WorldEdit's entity positions."""
+    width, height, length = size
+    count = width * height * length
+    blocks = b"\x39" + bytes(count - 2) + b"\x36"
+    states = bytes(count - 1) + b"\x04"
+    chest = (text("id", "Chest") + integer("x", width - 1) + integer("y", height - 1) + integer("z", length - 1)
+             + sequence("Items", 10, item(1343, "apple", 3, 0)) + b"\0")
+    origin = (0, 0, 0) if relative else (-1000, 64, 2000)
+    frame = (text("id", "ItemFrame") + tag(1, "Facing", b"\x02")
+             + sequence("Pos", 6, *(struct.pack(">d", start + value) for start, value in zip(origin, (4.5, 2.5, 7.5))))
+             + b"".join(integer(f"Tile{axis}", start + value) for axis, start, value in zip("XYZ", origin, (4, 2, 7)))
+             + b"\0")
+    return compound("Schematic", tag(2, "Width", struct.pack(">h", width)), tag(2, "Height", struct.pack(">h", height)),
+                    tag(2, "Length", struct.pack(">h", length)), text("Materials", "Alpha"),
+                    tag(7, "Blocks", struct.pack(">I", count) + blocks), tag(7, "Data", struct.pack(">I", count) + states),
+                    tag(7, "Biomes", struct.pack(">I", width * length) + b"\x02" * (width * length)),
+                    *(integer(f"WEOrigin{axis}", value) for axis, value in zip("XYZ", origin)),
+                    sequence("TileEntities", 10, chest), sequence("Entities", 10, frame))
+
+
 def anvil_chunk(world, x, z, directory="region"):
     with (world / directory / "r.0.0.mca").open("rb") as region:
         region.seek((x + 32 * z) * 4)
@@ -78,10 +99,14 @@ def verify_java(world, size=(17, 18, 19)):
 def verify_schematics(command, environment=None):
     with TemporaryDirectory(prefix="Fast-chunk schematic ") as directory:
         work = Path(directory)
-        for layout, size in ((2, (17, 18, 19)), (3, (17, 18, 19)), (2, LARGE), (3, LARGE)):
-            name = f"{layout} {size[0]}"
-            source = work / f"Selection {name}.schem"
-            source.write_bytes(gzip.compress(schematic(layout, size=size)))
+        small = (17, 18, 19)
+        inputs = [(f"{layout} {size[0]}.schem", schematic(layout, size=size), size)
+                  for layout in (2, 3) for size in (small, LARGE)]
+        inputs += [("MCEdit.schematic", mcedit_schematic(small, relative=True), small),
+                   ("WorldEdit.schematic", mcedit_schematic(LARGE, relative=False), LARGE)]
+        for name, contents, size in inputs:
+            source = work / f"Selection {name}"
+            source.write_bytes(gzip.compress(contents))
             java = work / f"Java {name}"
             bedrock = work / f"Bedrock {name}"
             roundtrip = work / f"Bedrock blocks {name}"
@@ -104,14 +129,21 @@ def verify_schematics(command, environment=None):
         result = subprocess.run([*command, "-i", malformed, "-f", "JAVA_1_19_4", "-o", rejected],
                                 env=environment, capture_output=True)
         assert result.returncode != 0 and not rejected.exists()
-    print("Sponge .schem versions 2 and 3 converted to Java and Bedrock successfully")
+    print("Sponge .schem versions 2 and 3 and MCEdit .schematic converted to Java and Bedrock successfully")
 
 
 def verify_schematic_messenger(command, environment=None):
+    verify_messenger_import(command, environment, "Selection.schem", schematic(3, size=LARGE), "JAVA_1_19_4")
+    verify_messenger_import(command, environment, "Selection.schematic", mcedit_schematic(LARGE, relative=False),
+                            "JAVA_1_12_2")
+    print("Schematic detection, preview, settings, and both exports passed through the desktop backend")
+
+
+def verify_messenger_import(command, environment, filename, contents, version):
     with TemporaryDirectory(prefix="Fast-chunk desktop schematic ") as directory:
         work = Path(directory)
-        source = work / "Selection.schem"
-        source.write_bytes(gzip.compress(schematic(3, size=LARGE)))
+        source = work / filename
+        source.write_bytes(gzip.compress(contents))
         malformed = work / "Truncated.schem"
         malformed.write_bytes(gzip.compress(schematic(3, truncated=True)))
         with subprocess.Popen([*command, "messenger"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -142,7 +174,7 @@ def verify_schematic_messenger(command, environment=None):
                 raise AssertionError("A truncated schematic was accepted")
 
             detected = request("detect_version")
-            assert detected["input"]["id"] == "JAVA_1_19_4"
+            assert detected["input"]["id"] == version
             assert {writer["id"] for writer in detected["writers"]} >= {"JAVA_1_19_4", "BEDROCK_R20_80"}
             for kind, file in (("settings", "data.json"), ("preview", "map.bin")):
                 output = work / kind
@@ -157,7 +189,6 @@ def verify_schematic_messenger(command, environment=None):
             assert (bedrock / "db/CURRENT").is_file()
             process.stdin.close()
             assert process.wait(timeout=15) == 0
-    print("Schematic detection, preview, settings, and both exports passed through the desktop backend")
 
 
 if __name__ == "__main__":

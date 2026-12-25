@@ -59,7 +59,7 @@ public class CLI implements Runnable {
     @CommandLine.Option(
             names = {"--inputDirectory", "-i"},
             required = true,
-            description = "A world directory or Sponge .schem file."
+            description = "A world directory, or a .schem or .schematic file."
     )
     private File inputDirectory;
 
@@ -402,7 +402,7 @@ public class CLI implements Runnable {
             if (reader.get() instanceof SchematicLevelReader schematicReader) schematicReader.configureTarget(writer.get());
             System.out.println(MessageFormat.format(
                     "Converting from {0} {1} to {2} {3}",
-                    schematic ? "Sponge schematic (Java)" : reader.get().getEncodingType().getName(),
+                    schematic ? "schematic (Java)" : reader.get().getEncodingType().getName(),
                     reader.get().getVersion(),
                     writer.get().getEncodingType().getName(),
                     writer.get().getVersion()

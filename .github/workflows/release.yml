@@ -249,9 +249,9 @@ jobs:
           printf '%s\n' \
             'Portable command-line builds for Windows x64, Linux x64, and macOS on Intel and Apple Silicon.' \
             '' \
-            'Import Sponge .schem files in formats 2 and 3 as playable Java or Bedrock worlds with -i.' \
+            'Import Sponge .schem files (formats 2 and 3) and MCEdit .schematic files as playable Java or Bedrock worlds with -i.' \
             'Each archive includes the native Java-to-Bedrock profiles and the bundled Chunker compatibility engine.' \
-            'Archives labeled desktop contain the graphical application. Choose Select archive or schematic to import a .schem file.' \
+            'Archives labeled desktop contain the graphical application. Choose Select archive or schematic to import a .schem or .schematic file.' \
             'The command-line archives launch with fast-chunk (fast-chunk.exe on Windows).' > release-notes.md
           gh release create "$GITHUB_REF_NAME" artifacts/* \
             --verify-tag --title "Fast-chunk $VERSION" --notes-file release-notes.md
