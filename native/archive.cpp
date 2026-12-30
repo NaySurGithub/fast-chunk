@@ -5,6 +5,7 @@
 #include "java_text.h"
 #include "world_version.h"
 #include "portable_cli.h"
+#include "schematic.h"
 
 #include <miniz.h>
 
@@ -267,6 +268,11 @@ int main(int argc, char** argv) {
         if (argc == 3 && fs::path(argv[1]) == "detect") {
             return fast_chunk::detectWorldVersion(argv[2], std::cout) ? 0 : 2;
         }
+        if (argc == 4 && fs::path(argv[1]) == "schematic") {
+            const auto height = fast_chunk::writeSchematicWorld(argv[2], argv[3]);
+            std::cout << "{\"height\":" << height << "}\n";
+            return 0;
+        }
         if (argc == 4 && fs::path(argv[1]) == "java-bedrock-level") {
             const auto level = fast_chunk::convertBedrockLevel(argv[2], argv[3]);
 #ifdef _WIN32
@@ -310,6 +316,7 @@ int main(int argc, char** argv) {
             }
         }
         std::cerr << "Usage: fast-chunk-native <extract|pack> <input> <output> or detect <level.dat>\n"
+                     "       fast-chunk-native schematic <file.schem|file.schematic> <Java world>\n"
                      "       fast-chunk-native anvil-chunk <region.mca> <x> <z>\n"
                      "       fast-chunk-native java-bedrock-terrain <region.mca|world> <terrain-mappings>\n"
                      "       fast-chunk-native java-bedrock-terrain-db <region.mca|world> <terrain-mappings> <db>\n"

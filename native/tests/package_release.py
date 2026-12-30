@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from schematic_test import verify_schematic_messenger, verify_schematics
+from schematic_test import verify_huge_schematic, verify_schematic_messenger, verify_schematics
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +49,7 @@ def verify_package(launcher, version):
 
     verify_schematics([launcher], environment=environment)
     verify_schematic_messenger([launcher], environment=environment)
+    verify_huge_schematic([launcher], environment=environment)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

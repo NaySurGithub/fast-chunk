@@ -15,7 +15,6 @@ import com.hivemc.chunker.conversion.encoding.base.Converter;
 import com.hivemc.chunker.conversion.encoding.base.Version;
 import com.hivemc.chunker.conversion.encoding.base.reader.LevelReader;
 import com.hivemc.chunker.conversion.encoding.base.writer.LevelWriter;
-import com.hivemc.chunker.conversion.encoding.java.base.reader.SchematicLevelReader;
 import com.hivemc.chunker.conversion.encoding.preview.PreviewLevelWriter;
 import com.hivemc.chunker.conversion.encoding.settings.SettingsLevelWriter;
 import com.hivemc.chunker.conversion.intermediate.column.biome.ChunkerBiome;
@@ -68,14 +67,7 @@ public class Messenger {
                         DetectVersionRequest detectVersionRequest = (DetectVersionRequest) message;
                         WorldConverter emptyWorldConverter = new WorldConverter(detectVersionRequest.getAnonymousId());
 
-                        Optional<? extends LevelReader> reader = Optional.empty();
-                        String error = "World format is not supported.";
-                        try {
-                            reader = openInputReader(new File(detectVersionRequest.getInputPath()), emptyWorldConverter);
-                        } catch (IllegalArgumentException e) {
-                            e.printStackTrace();
-                            error = e.getMessage();
-                        }
+                        Optional<? extends LevelReader> reader = EncodingType.findReader(new File(detectVersionRequest.getInputPath()), emptyWorldConverter);
                         if (reader.isPresent()) {
                             LevelReader levelReader = reader.get();
                             JsonObject response = new JsonObject();
@@ -95,7 +87,7 @@ public class Messenger {
                             write(new ErrorResponse(
                                     message.getRequestId(),
                                     false,
-                                    error,
+                                    "World format is not supported.",
                                     "",
                                     null,
                                     null
@@ -473,24 +465,6 @@ public class Messenger {
         }
     }
 
-    private static Optional<? extends LevelReader> openInputReader(File input, Converter converter) {
-        if (!SchematicLevelReader.accepts(input)) return EncodingType.findReader(input, converter);
-        try {
-            return Optional.of(new SchematicLevelReader(input, converter));
-        } catch (IOException | RuntimeException e) {
-            throw new IllegalArgumentException("Could not read " + input.getName() + ": " + e.getMessage(), e);
-        }
-    }
-
-    private static Optional<? extends LevelReader> findInputReader(File input, Converter converter) {
-        try {
-            return openInputReader(input, converter);
-        } catch (IllegalArgumentException e) {
-            e.printStackTrace();
-            return Optional.empty();
-        }
-    }
-
     /**
      * Get the supported biome identifiers for an input world.
      *
@@ -500,7 +474,7 @@ public class Messenger {
     public static JsonArray getBiomesForInput(String inputPath) {
         // Construct a reader for the input world
         WorldConverter worldConverter = new WorldConverter(UUID.randomUUID());
-        Optional<? extends LevelReader> reader = findInputReader(new File(inputPath), worldConverter);
+        Optional<? extends LevelReader> reader = EncodingType.findReader(new File(inputPath), worldConverter);
         if (reader.isEmpty()) return new JsonArray();
 
         // Collect the supported biome identifiers
@@ -572,18 +546,8 @@ public class Messenger {
      */
     public static boolean startConversionRequest(UUID sessionID, UUID taskID, WorldConverter worldConverter, File inputPath, LevelWriter writer) {
         // Detect the input reader
-        Optional<? extends LevelReader> reader = findInputReader(inputPath, worldConverter);
-        if (reader.isEmpty()) return false;
-
-        if (reader.get() instanceof SchematicLevelReader schematic) {
-            try {
-                schematic.configureTarget(writer);
-            } catch (IllegalArgumentException e) {
-                removeWorldConverter(sessionID, taskID);
-                write(new ErrorResponse(taskID, false, e.getMessage(), null, null, null));
-                return true; // This request already received an error response.
-            }
-        }
+        Optional<? extends LevelReader> reader = EncodingType.findReader(inputPath, worldConverter);
+        if (reader.isEmpty()) return false; // Shouldn't happen, but we should handle the case that it did
 
         TrackedTask<Void> environment = worldConverter.convert(reader.get(), writer);
 

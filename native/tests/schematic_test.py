@@ -1,6 +1,7 @@
 """Exercise Sponge and MCEdit schematic imports through the portable world's CLI."""
 import gzip
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -132,6 +133,53 @@ def verify_schematics(command, environment=None):
     print("Sponge .schem versions 2 and 3 and MCEdit .schematic converted to Java and Bedrock successfully")
 
 
+def write_huge_schematic(path, size):
+    """Write a build whose blocks would need more memory than the desktop app gives the Java engine."""
+    width, height, length = size
+    count = width * height * length
+    layer = bytes([1, 2, 3, 0, 1, 1, 2, 4]) * (width * length // 8)
+    palette = compound("Palette", *(integer(f"minecraft:{name}", index) for index, name in
+                                    enumerate(("air", "stone", "dirt", "sand", "gravel", "diamond_block"))),
+                       integer("minecraft:gold_block", 200))
+    with gzip.open(path, "wb", compresslevel=1) as output:
+        output.write(b"\x0a\0\x09Schematic" + integer("Version", 2) + integer("DataVersion", 3337)
+                     + tag(2, "Width", struct.pack(">H", width)) + tag(2, "Height", struct.pack(">H", height))
+                     + tag(2, "Length", struct.pack(">H", length)) + palette
+                     # One palette index takes two bytes.
+                     + tag(7, "BlockData", struct.pack(">I", count + 1)) + b"\xc8\x01" + layer[1:])
+        for _ in range(1, height - 1):
+            output.write(layer)
+        output.write(layer[:-1] + b"\x05\0")
+
+
+def verify_huge_schematic(command, environment=None):
+    size = (1000, 256, 1000)
+    with TemporaryDirectory(prefix="Fast-chunk huge schematic ") as directory:
+        work = Path(directory)
+        source, world = work / "Huge.schem", work / "world"
+        write_huge_schematic(source, size)
+        process = subprocess.Popen([*command, "schematic", source, world], env=environment, stdout=subprocess.DEVNULL)
+        if hasattr(os, "wait4"):
+            _, status, usage = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+            megabytes = usage.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+            assert megabytes < 512, f"Unpacking used {megabytes:.0f} MiB"
+        assert process.wait() == 0
+        assert b"minecraft:gold_block" in anvil_chunk(world, 0, 0)
+        last = (size[0] - 1) >> 4, (size[2] - 1) >> 4
+        with (world / "region/r.1.1.mca").open("rb") as region:
+            region.seek(((last[0] & 31) + (last[1] & 31) * 32) * 4)
+            assert region.read(4) != bytes(4)
+
+        # The desktop app never gives the Java engine less memory than this.
+        limited = {**(os.environ if environment is None else environment), "_JAVA_OPTIONS": "-Xmx512M"}
+        output = work / "Java"
+        subprocess.run([*command, "-i", world, "-f", "JAVA_1_20_5", "-o", output], env=limited, check=True,
+                       capture_output=True)
+        assert b"minecraft:gold_block" in anvil_chunk(output, 0, 0)
+    print("A schematic with 256 million blocks was unpacked and converted within 512 MiB")
+
+
 def verify_schematic_messenger(command, environment=None):
     verify_messenger_import(command, environment, "Selection.schem", schematic(3, size=LARGE), "JAVA_1_19_4")
     verify_messenger_import(command, environment, "Selection.schematic", mcedit_schematic(LARGE, relative=False),
@@ -146,6 +194,11 @@ def verify_messenger_import(command, environment, filename, contents, version):
         source.write_bytes(gzip.compress(contents))
         malformed = work / "Truncated.schem"
         malformed.write_bytes(gzip.compress(schematic(3, truncated=True)))
+        world = work / "input"
+        rejected = subprocess.run([*command, "schematic", malformed, work / "rejected"], env=environment,
+                                  capture_output=True, text=True)
+        assert rejected.returncode == 1 and "truncated" in rejected.stderr.lower() and not (work / "rejected").exists()
+        subprocess.run([*command, "schematic", source, world], env=environment, check=True, stdout=subprocess.DEVNULL)
         with subprocess.Popen([*command, "messenger"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, encoding="utf-8", env=environment) as process:
             anonymous_id = str(uuid4())
@@ -153,7 +206,7 @@ def verify_messenger_import(command, environment, filename, contents, version):
             def request(kind, **fields):
                 request_id = str(uuid4())
                 payload = {"type": kind, "requestId": request_id, "anonymousId": anonymous_id,
-                           "inputPath": str(source), **fields}
+                           "inputPath": str(world), **fields}
                 process.stdin.write(json.dumps(payload) + "\n")
                 process.stdin.flush()
                 for line in process.stdout:
@@ -165,13 +218,6 @@ def verify_messenger_import(command, environment, filename, contents, version):
                     if message["type"] == "response":
                         return message["output"]
                 raise RuntimeError(f"The desktop backend stopped during {kind}")
-
-            try:
-                request("detect_version", inputPath=str(malformed))
-            except RuntimeError as error:
-                assert "Could not read Truncated.schem" in str(error)
-            else:
-                raise AssertionError("A truncated schematic was accepted")
 
             detected = request("detect_version")
             assert detected["input"]["id"] == version
@@ -194,3 +240,4 @@ def verify_messenger_import(command, environment, filename, contents, version):
 if __name__ == "__main__":
     verify_schematics(sys.argv[1:])
     verify_schematic_messenger(sys.argv[1:])
+    verify_huge_schematic(sys.argv[1:])

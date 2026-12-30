@@ -34,10 +34,6 @@ jobs:
         if: runner.os == 'Linux'
         run: ./gradlew :cli:build --console=plain
 
-      - name: Test Sponge schematic imports
-        if: runner.os == 'Linux'
-        run: python -u native/tests/schematic_test.py java -jar "$(find cli/build/libs -maxdepth 1 -name 'chunker-cli-*.jar' ! -name '*-unshaded.jar' -print -quit)"
-
       - name: Build the native converter
         shell: bash
         run: |
@@ -48,6 +44,17 @@ jobs:
           fi
           cmake --build native/build --config Release --parallel
           cmake --install native/build --config Release --prefix native/build/package
+
+      - name: Test schematic imports
+        if: runner.os == 'Linux'
+        run: |
+          jar=$(find "$PWD/cli/build/libs" -maxdepth 1 -name 'chunker-cli-*.jar' ! -name '*-unshaded.jar' -print -quit)
+          launcher="$RUNNER_TEMP/launcher"
+          mkdir -p "$launcher/chunker-cli/bin"
+          cp native/build/package/fast-chunk-native "$launcher/fast-chunk"
+          printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$jar" > "$launcher/chunker-cli/bin/chunker-cli"
+          chmod +x "$launcher/chunker-cli/bin/chunker-cli"
+          python -u native/tests/schematic_test.py "$launcher/fast-chunk"
 
       - name: Compare native world conversion with Chunker 1.22.1
         shell: bash

@@ -14,6 +14,9 @@ enum class Type : std::uint8_t {
     byteArray, string, list, compound, intArray, longArray
 };
 
+// The encoded size of a scalar, or zero for types with a variable size.
+std::size_t fixedWidth(Type type);
+
 class Tag {
 public:
     static Tag root(std::span<const std::uint8_t> document, std::endian order);

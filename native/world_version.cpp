@@ -52,6 +52,17 @@ std::vector<std::uint8_t> readLevel(const std::filesystem::path& level) {
     return data;
 }
 
+const JavaVersion& nearestJavaVersion(int dataVersion) {
+    const auto upper = std::ranges::upper_bound(javaVersions, dataVersion, {}, &JavaVersion::dataVersion);
+    return *(upper == std::begin(javaVersions) ? upper : upper - 1);
+}
+
+std::string releaseName(const Version& version) {
+    auto release = std::to_string(version.major) + "." + std::to_string(version.minor);
+    if (version.patch != 0) release += "." + std::to_string(version.patch);
+    return release;
+}
+
 Version javaVersion(Bytes input) {
     const auto raw = decodeJava(JavaCompression::gzip, input, maxLevelData);
     auto level = Tag::root(raw, std::endian::big);
@@ -63,8 +74,7 @@ Version javaVersion(Bytes input) {
 
     if (const auto version = level.child("Version", Type::compound)) {
         if (const auto id = version->child("Id", Type::integer)) {
-            const auto upper = std::ranges::upper_bound(javaVersions, id->asInt(), {}, &JavaVersion::dataVersion);
-            return (upper == std::begin(javaVersions) ? upper : upper - 1)->version;
+            return nearestJavaVersion(id->asInt()).version;
         }
     } else if (const auto anvil = level.child("version", Type::integer); anvil && anvil->asInt() == 19133) {
         return javaVersions[0].version;
@@ -146,6 +156,11 @@ bool detectWorldVersion(const std::filesystem::path& level, std::ostream& output
     return true;
 }
 
+JavaRelease nearestJavaRelease(std::int32_t dataVersion) {
+    const auto& [id, version] = nearestJavaVersion(dataVersion);
+    return {id, releaseName(version)};
+}
+
 bool isKnownJavaDataVersion(std::int32_t dataVersion) {
     return std::ranges::binary_search(javaVersions, dataVersion, {}, &JavaVersion::dataVersion);
 }
@@ -154,10 +169,7 @@ std::optional<std::string> detectJavaRelease(const std::filesystem::path& level)
     try {
         const auto data = readLevel(level);
         if (data.size() < 2 || data[0] != 0x1F || data[1] != 0x8B) return std::nullopt;
-        const auto version = javaVersion(data);
-        auto release = std::to_string(version.major) + "." + std::to_string(version.minor);
-        if (version.patch != 0) release += "." + std::to_string(version.patch);
-        return release;
+        return releaseName(javaVersion(data));
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }

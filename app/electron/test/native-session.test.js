@@ -19,10 +19,11 @@ const hook = registerHooks({
             case "electron-dl":
                 return dataModule("export const download = () => {};");
             case "electron-log":
-                return dataModule("export default {info() {}, log() {}};");
+                return dataModule("export default {error() {}, info() {}, log() {}};");
             case "./native.js":
                 return dataModule(`
                     export {canConvertNative, detectWorldVersion, extractZip} from ${JSON.stringify(new URL("../src/native.js", import.meta.url).href)};
+                    export const unpackSchematic = (...args) => ${stateAccess}.unpackSchematic(...args);
                     export const convertNative = (...args) => ${stateAccess}.convertNative(...args);
                     export const zipRecursive = (...args) => ${stateAccess}.zipRecursive(...args);
                 `);
@@ -55,26 +56,52 @@ function createSession(id) {
     return {session, messages, java};
 }
 
-for (const name of ["My build.SCHEM", "Old build.schematic"]) test(`the desktop stages ${name} and uses it for detection, preview, and export`, async () => {
-    const {session, java} = createSession(name);
+for (const name of ["My build.SCHEM", "Old build.schematic"]) test(`the desktop unpacks ${name} and treats it as a world`, async () => {
+    const {session, java, messages} = createSession(name);
     const file = join(temp, name);
-    await writeFile(file, "Sponge schematic");
-    state.convertNative = async () => assert.fail("Schematic files must go through the schematic reader");
+    const world = join(temp, "chunker-electron", name, "input");
+    await writeFile(file, "schematic");
+    state.unpackSchematic = async (input, output) => {
+        assert.deepEqual([input, output], [file, world]);
+        return {height: 300};
+    };
 
     await session.selectWorld(file, "select");
-    const staged = join(temp, "chunker-electron", name, "input", name);
-    assert.equal(java[0].request.type, "detect_version");
-    assert.equal(java[0].request.inputPath, staged);
     const selection = await java[0].finish({output: {input: {id: "JAVA_1_19_4"}}});
     assert.equal(selection.output.schematic, true);
-
     await session.generateSettings("settings");
     await session.generatePreview("preview");
-    await session.convertWorld(outputType, "convert", {editing: true});
-
-    assert.deepEqual(java.slice(1).map(({request}) => [request.type, request.inputPath]),
-        [["settings", staged], ["preview", staged], ["convert", staged]]);
+    await session.convertWorld("JAVA_1_19_4", "convert", {editing: true});
+    assert.deepEqual(java.map(({request}) => [request.type, request.inputPath]),
+        ["detect_version", "settings", "preview", "convert"].map(type => [type, world]));
     assert.equal(java[3].request.copyNbt, false);
+
+    state.convertNative = async request => {
+        assert.equal(request.inputPath, world);
+        await mkdir(request.outputPath);
+        return {missingIdentifiers: []};
+    };
+    state.zipRecursive = async (_input, output) => writeFile(output, "world");
+    await session.convertWorld(outputType, "bedrock", {});
+    assert.equal(messages.at(-1).type, "response");
+    for (const version of ["JAVA_1_12_2", "BEDROCK_R17"]) {
+        await session.convertWorld(version, version, {});
+        assert.match(messages.at(-1).error, /300 blocks high/);
+    }
+    assert.equal(java.length, 4);
+    await session.close();
+});
+
+test("an unreadable schematic reports the reason", async () => {
+    const {session, java, messages} = createSession("unreadable");
+    const file = join(temp, "Broken.schem");
+    await writeFile(file, "schematic");
+    state.unpackSchematic = async () => {
+        throw new Error("The schematic file is truncated");
+    };
+    await session.selectWorld(file, "select");
+    assert.deepEqual(java, []);
+    assert.equal(messages.at(-1).error, "Could not read Broken.schem: The schematic file is truncated");
     await session.close();
 });
 

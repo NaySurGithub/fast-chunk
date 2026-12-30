@@ -244,9 +244,23 @@ Fast-chunk supports Sponge versions 2 and 3 with Java 1.13 or newer block
 states, and MCEdit `.schematic` files from older versions of MCEdit and
 WorldEdit, whose numeric block IDs are read as Java 1.12.2. It places the
 selection at the origin of a new creative void world. The file's paste offset
-is ignored for standalone world creation. Blocks,
-biomes, block entities and entities go through the standard Chunker mappings
-for the selected output version.
+is ignored for standalone world creation.
+
+The import is written in C++. It reads the file as a stream and unpacks it into
+a temporary Java world of the release it was saved with. That world is then
+converted like any other: natively to Bedrock, and through the compatibility
+engine to another Java version. Memory follows the detail of the build and not
+its volume, so unpacking 256 million blocks takes about 70 MiB. Earlier releases
+kept the whole build in the Java heap and ran out of memory.
+
+| Schematic to Bedrock 1.20.80 | Java import (1.2.0) | Native import |
+| --- | ---: | ---: |
+| MCEdit `.schematic`, 1.1 million blocks besides air | 1.25 s · 250 MiB RSS | 0.30 s · 18 MiB RSS |
+| Sponge `.schem`, 1.20.1 build with 0.4 million blocks besides air | 1.64 s · 317 MiB RSS | 0.27 s · 19 MiB RSS |
+| Sponge `.schem`, 1000 × 256 × 1000 synthetic blocks | Out of memory with a 512 MiB heap | 7.2 s · 151 MiB RSS |
+
+Builds over 256 blocks high need an output version from 1.18 onwards.
+`fast-chunk schematic <file> <world>` only unpacks the file.
 
 ```sh
 fast-chunk -i "Build.schem" -f JAVA_1_19_4 -o "Java World"

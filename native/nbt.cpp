@@ -66,18 +66,6 @@ private:
     std::endian order_;
 };
 
-std::size_t fixedWidth(Type type) {
-    switch (type) {
-        case Type::byte: return 1;
-        case Type::shortInteger: return 2;
-        case Type::integer:
-        case Type::floatNumber: return 4;
-        case Type::longInteger:
-        case Type::doubleNumber: return 8;
-        default: return 0;
-    }
-}
-
 void skipPayload(Cursor& cursor, Type type, unsigned depth) {
     if (depth > 512) {
         throw std::runtime_error("NBT nesting limit exceeded");
@@ -127,6 +115,18 @@ void skipPayload(Cursor& cursor, Type type, unsigned depth) {
 }
 
 } // namespace
+
+std::size_t fixedWidth(Type type) {
+    switch (type) {
+        case Type::byte: return 1;
+        case Type::shortInteger: return 2;
+        case Type::integer:
+        case Type::floatNumber: return 4;
+        case Type::longInteger:
+        case Type::doubleNumber: return 8;
+        default: return 0;
+    }
+}
 
 Tag::Tag(Type type, std::span<const std::uint8_t> data, std::endian order)
     : type_(type), data_(data), order_(order) {}

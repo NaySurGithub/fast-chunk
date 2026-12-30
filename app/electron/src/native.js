@@ -51,6 +51,13 @@ export async function extractZip(inputPath, outputPath, progressCallback, signal
     }
 }
 
+// Unpack a .schem or .schematic file into a Java world directory.
+export async function unpackSchematic(inputPath, worldPath, signal) {
+    let output;
+    await runNative(["schematic", inputPath, worldPath], signal, line => output = line);
+    return JSON.parse(output);
+}
+
 export function canConvertNative(request) {
     return /^BEDROCK_(?:R|1_)\d+(?:_\d+)*$/.test(request.outputType) && !request.copyNbt;
 }

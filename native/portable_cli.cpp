@@ -2,6 +2,7 @@
 
 #include "bedrock_database.h"
 #include "bedrock_level.h"
+#include "schematic.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -11,6 +12,7 @@
 #include <windows.h>
 #define CLI_TEXT(value) L##value
 #else
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -20,12 +22,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -179,10 +184,85 @@ int runCompatibilityEngine(const fs::path& executable, int argc, char** argv) {
     arguments.push_back(command.data());
     for (int i = 1; i < argc; ++i) arguments.push_back(argv[i]);
     arguments.push_back(nullptr);
-    execv(command.c_str(), arguments.data());
-    throw std::runtime_error("Cannot start the bundled Chunker engine");
+    const auto process = fork();
+    if (process == 0) {
+        execv(command.c_str(), arguments.data());
+        _exit(127);
+    }
+    int status = 0;
+    while (process > 0 && waitpid(process, &status, 0) < 0) {
+        if (errno != EINTR) throw std::runtime_error("Cannot get the bundled Chunker engine's exit status");
+    }
+    if (process < 0 || (WIFEXITED(status) && WEXITSTATUS(status) == 127)) {
+        throw std::runtime_error("Cannot start the bundled Chunker engine");
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 #endif
+
+// A Java world unpacked from a schematic, which is removed after the conversion.
+class TemporaryWorld {
+public:
+    explicit TemporaryWorld(const fs::path& schematic) {
+        std::random_device random;
+        path_ = fs::temp_directory_path() / ("fast-chunk-" + std::to_string(random()) + std::to_string(random()));
+        if (!fs::create_directory(path_)) throw std::runtime_error("Cannot create a temporary world directory");
+        try {
+            height_ = writeSchematicWorld(schematic, path_);
+        } catch (...) {
+            remove();
+            throw;
+        }
+    }
+
+    TemporaryWorld(const TemporaryWorld&) = delete;
+    TemporaryWorld& operator=(const TemporaryWorld&) = delete;
+    ~TemporaryWorld() { remove(); }
+
+    const fs::path& path() const { return path_; }
+    std::int32_t height() const { return height_; }
+
+private:
+    void remove() const noexcept {
+        std::error_code error;
+        fs::remove_all(path_, error);
+    }
+
+    fs::path path_;
+    std::int32_t height_ = 0;
+};
+
+// Formats look like JAVA_1_17_1, BEDROCK_1_17_0 or BEDROCK_R17.
+bool hasClassicHeight(Argument format) {
+    const auto text = fs::path(format).string();
+    auto release = std::string_view(text);
+    release.remove_prefix(std::min(release.find('_'), release.size() - 1) + 1);
+    if (release.starts_with("1_")) release.remove_prefix(2);
+    else if (release.starts_with('R')) release.remove_prefix(1);
+    else return false;
+    int minor = 0;
+    std::from_chars(release.data(), release.data() + release.size(), minor);
+    return minor > 0 && minor < 18;
+}
+
+// Finds the value of an option in the forms "-i value" and "--inputDirectory=value".
+struct OptionValue {
+    int index = 0;
+    std::size_t offset = 0;
+    Argument value;
+};
+
+OptionValue findOption(int argc, fs::path::value_type** argv, Argument shortName, Argument longName) {
+    for (int i = 1; i < argc; ++i) {
+        const Argument argument(argv[i]);
+        const auto equals = argument.find(CLI_TEXT('='));
+        const auto name = argument.substr(0, equals);
+        if (name != shortName && name != longName) continue;
+        if (equals != argument.npos) return {i, equals + 1, argument.substr(equals + 1)};
+        if (i + 1 < argc) return {i + 1, 0, argv[i + 1]};
+    }
+    return {};
+}
 
 } // namespace
 
@@ -192,6 +272,23 @@ int runPortableCli(int argc, fs::path::value_type** argv) {
         return 0;
     }
     const auto directory = executableDirectory();
+    std::optional<TemporaryWorld> unpacked;
+    fs::path::string_type unpackedArgument;
+    std::vector<fs::path::value_type*> arguments(argv, argv + argc);
+    const auto input = findOption(argc, argv, CLI_TEXT("-i"), CLI_TEXT("--inputDirectory"));
+    if (input.index != 0 && isSchematic(input.value)) {
+        const auto format = findOption(argc, argv, CLI_TEXT("-f"), CLI_TEXT("--outputFormat"));
+        unpacked.emplace(input.value);
+        if (unpacked->height() > classicWorldHeight && hasClassicHeight(format.value)) {
+            throw std::runtime_error("The selected world version cannot fit a " + std::to_string(unpacked->height()) +
+                                     "-block-high schematic");
+        }
+        // Both engines read the unpacked world in place of the schematic.
+        unpackedArgument = Argument(argv[input.index]).substr(0, input.offset);
+        unpackedArgument += unpacked->path().native();
+        arguments[input.index] = unpackedArgument.data();
+        argv = arguments.data();
+    }
     if (const auto conversion = parseConversion(argc, argv)) {
         try {
             const auto format = fs::path(conversion->format).string();

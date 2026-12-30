@@ -5,7 +5,7 @@ import {app} from "electron"
 import path from "path"
 import fs from "fs-extra"
 import {copyRecursive, countFiles, detectArchiveType, extractTar} from "./util.js";
-import {canConvertNative, convertNative, detectWorldVersion, extractZip, zipRecursive} from "./native.js";
+import {canConvertNative, convertNative, detectWorldVersion, extractZip, unpackSchematic, zipRecursive} from "./native.js";
 import {download} from "electron-dl";
 import log from "electron-log";
 
@@ -19,6 +19,7 @@ export class Session {
     _nativeAbort = new AbortController();
     _nativeTasks = new Set();
     _nativeConversion = null;
+    _schematic = null;
 
     // Paths
     _sessionPath = null;
@@ -438,25 +439,23 @@ export class Session {
     }
 
     get inputPath() {
-        return this._schematicPath ?? path.join(this._sessionPath, "input");
+        return path.join(this._sessionPath, "input");
     }
 
     async selectWorld(inputPath, requestId) {
         // Create the input directory
-        let worldInputPath = path.join(this._sessionPath, "input");
+        let worldInputPath = this.inputPath;
         await fs.mkdir(worldInputPath);
 
         // Copy / Extract the world (if it's an archive)
         let pathStat;
         let archiveType;
-        this._schematicPath = undefined;
+        this._schematic = null;
+        let isSchematic = false;
         try {
             pathStat = await fs.stat(inputPath);
-            if (pathStat.isFile() && [".schem", ".schematic"].includes(path.extname(inputPath).toLowerCase())) {
-                const staged = path.join(worldInputPath, path.basename(inputPath));
-                await fs.copyFile(inputPath, staged);
-                this._schematicPath = staged;
-            } else if (pathStat.isFile()) {
+            isSchematic = pathStat.isFile() && [".schem", ".schematic"].includes(path.extname(inputPath).toLowerCase());
+            if (pathStat.isFile() && !isSchematic) {
                 archiveType = await detectArchiveType(inputPath);
             }
         } catch (e) {
@@ -471,7 +470,23 @@ export class Session {
             });
             return;
         }
-        if (!this._schematicPath && pathStat.isFile() && archiveType === "zip") {
+        if (isSchematic) {
+            // The build becomes an ordinary Java world, so every later step handles it like any other input.
+            this.sendMessage({requestId, type: "progress_state", percentage: 0.999, animated: true, continue: true});
+            try {
+                this._schematic = await this.runNativeOperation(signal => unpackSchematic(inputPath, worldInputPath, signal));
+            } catch (e) {
+                if (!this._connected) return;
+                log.error("Failed to unpack schematic", e);
+                this.sendMessage({
+                    requestId: requestId,
+                    type: "error",
+                    error: "Could not read " + path.basename(inputPath) + ": " + e.message,
+                    stackTrace: e.stack.toString() + "\n"
+                });
+                return;
+            }
+        } else if (pathStat.isFile() && archiveType === "zip") {
             // Extract zip (also .mcworld / .mctemplate)
             let lastProgress = 0;
             try {
@@ -509,7 +524,7 @@ export class Session {
                 });
                 return;
             }
-        } else if (pathStat.isFile() && !this._schematicPath) {
+        } else if (pathStat.isFile()) {
             // Unsupported archive type
             log.error("Unsupported archive", inputPath);
 
@@ -555,7 +570,7 @@ export class Session {
                 });
                 return;
             }
-        } else if (!this._schematicPath) {
+        } else {
             // Failed
             log.error("Failed to find input", inputPath);
 
@@ -615,15 +630,10 @@ export class Session {
             output: {
                 version: version,
                 preloaded_settings: preloaded_settings,
-                schematic: Boolean(this._schematicPath),
+                schematic: Boolean(this._schematic),
                 session: this._sessionID
             }
         });
-
-        if (this._schematicPath) {
-            this.sendToProcess(request, response => versionResponse(response.output));
-            return;
-        }
 
         try {
             const version = await this.runNativeOperation(signal =>
@@ -708,9 +718,17 @@ export class Session {
             this.sendMessage({requestId, type: "error", error: "A conversion is already running."});
             return;
         }
+        const release = outputType.match(/^(?:JAVA_1_|BEDROCK_(?:R|1_))(\d+)/);
+        if (this._schematic?.height > 256 && release && Number(release[1]) < 18) {
+            this.sendMessage({
+                requestId, type: "error",
+                error: `This build is ${this._schematic.height} blocks high. Choose version 1.18 or newer to fit it.`
+            });
+            return;
+        }
         let worldInputPath = this.inputPath;
         let worldOutputPath = path.join(this._sessionPath, "output");
-        let copyNbt = !this._schematicPath && data.hasOwnProperty("editing") && data["editing"];
+        let copyNbt = !this._schematic && data.hasOwnProperty("editing") && data["editing"];
 
         // Process request
         let request = {
@@ -790,7 +808,7 @@ export class Session {
             }
         };
 
-        if (!this._schematicPath && canConvertNative(request)) {
+        if (canConvertNative(request)) {
             const conversion = {controller: new AbortController()};
             this._nativeConversion = conversion;
             conversion.done = this.runNativeOperation(async sessionSignal => {
