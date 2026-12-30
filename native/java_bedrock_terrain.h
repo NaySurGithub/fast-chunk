@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bedrock_level.h"
+#include "profile_pack.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -29,16 +30,16 @@ inline std::string_view blockProperty(std::string_view state, std::string_view n
 }
 
 
-void streamBedrockTerrain(const std::filesystem::path& input, const std::filesystem::path& mappings,
+void streamBedrockTerrain(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
                           const BedrockRecordSink& sink);
 
-void streamBedrockWorldTerrain(const std::filesystem::path& mappings,
+void streamBedrockWorldTerrain(const std::shared_ptr<const ConversionProfile>& profile,
                                const BedrockRecordSink& sink, const BedrockRecordSink& merge,
                                const BedrockLevelData& settings,
                                const MapIndices& maps);
 
 // Stream raw Bedrock terrain records from an Overworld region or world directory.
-void writeBedrockTerrain(const std::filesystem::path& input, const std::filesystem::path& mappings,
+void writeBedrockTerrain(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
                          std::ostream& output);
 
 } // namespace fast_chunk

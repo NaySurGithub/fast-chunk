@@ -64,8 +64,8 @@ def main():
     shutil.copytree(ROOT / "cli/build/libs/packaged" / engine, stage / engine, symlinks=True)
     shutil.copyfile(ROOT / "README.md", stage / "README.md")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE-Chunker.txt")
-    if len(list((stage / "profiles").glob("java-*-bedrock-*"))) != 3953:
-        raise RuntimeError("The release profiles are incomplete.")
+    if not (stage / "conversion-tables.bin").is_file():
+        raise RuntimeError("The conversion tables are missing.")
     verify_package(launcher, args.version)
 
     artifacts = ROOT / "build/artifacts"

@@ -980,6 +980,13 @@ def make_packaged_profiles(reference, destination, source, version, targets):
         subprocess.run([*reference, "WorldReference", "profiles", plan, blocks, items, str(version)], check=True)
 
 
+def pack_profiles(args, profiles):
+    """Join generated tables into the single file used by the packaged programs."""
+    output = profiles.with_name("conversion-tables.bin")
+    subprocess.run([args.native, "pack-profiles", profiles, output, "fast"], check=True, stdout=subprocess.DEVNULL)
+    return output
+
+
 def compress_profile_file(path, magic):
     raw = path.read_bytes()
     if raw.startswith(magic):
@@ -1027,6 +1034,8 @@ def run_world_conversion(args, reference, work, world, terrain, rules, target, d
         if block_states.exists():
             copyfile(block_states, profile / block_states.name)
         copyfile(rules, profile / "level.nbt")
+        if block_states.exists():
+            profiles = pack_profiles(args, profiles)
         started = time.monotonic()
         stock = subprocess.run(stock_command, capture_output=True, text=True, encoding="utf-8", check=True)
         reference_time = time.monotonic() - started
@@ -2173,15 +2182,18 @@ def compare_world_experiments(args, reference, work):
     print("World experiments from data packs, release defaults and user settings matched Chunker")
 
 
-def compare_windows_launcher(args, reference, work, launch=None):
+def compare_launcher(args, reference, work, launch=None):
     world = work / "source world"
     create_world(world, player=False)
     player = compound("Player", sequence("Inventory", 10, item(3337, "apple", 3, 0)))
     level = compound("", compound("Data", integer("DataVersion", 3337), compound("Version", integer("Id", 3337)), player))
     (world / "level.dat").write_bytes(gzip.compress(level))
-    make_packaged_profiles(reference, work / "profiles", "1.19.4", 3337, (("1.12.0", 361), ("1.20.80", 671)))
+    for source, version in (("1.12.2", 1343), ("1.19.4", 3337)):
+        make_packaged_profiles(reference, work / "profiles", source, version, (("1.12.0", 361), ("1.20.80", 671)))
+    pack_profiles(args, work / "profiles")
     executable = work / "fast-chunk.exe"
     copyfile(args.native, executable)
+    executable.chmod(0o755)
     command = [executable] if launch is None else launch(executable)
     # The explicit world and biome options replace these embedded files.
     (world / "world_settings.chunker.json").write_text("{ invalid", encoding="utf-8")
@@ -2213,8 +2225,8 @@ def compare_windows_launcher(args, reference, work, launch=None):
     assert b"minecraft:stone_stairs" in baseline[bytes(8) + struct.pack("<I", 2) + b"/\x04"]
     assert bytes(8) + b"/\x04" in baseline
     assert b"minecraft:golden_apple" in baseline[b"~local_player"]
-    assert_matching_records(baseline, read_records(native / "records.bin"), "Windows options")
-    print("Windows launcher matched Chunker with inline JSON and file arguments")
+    assert_matching_records(baseline, read_records(native / "records.bin"), "launcher options")
+    print("The launcher matched Chunker with inline JSON and file arguments")
 
 
 def compare_block_remapping(args, reference, work):
@@ -3730,7 +3742,7 @@ def main():
     parser.add_argument("--java", default="java")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--matrix", action="store_true", help="Run the expanded source and target version matrix")
-    mode.add_argument("--package-profiles", type=Path, help="Generate the verified profiles for the portable releases")
+    mode.add_argument("--package-profiles", type=Path, help="Write the conversion tables for the portable releases to this file")
     parser.add_argument("--profiles", type=Path, help="Use the packaged profiles in the version matrix")
     args = parser.parse_args()
     if args.profiles is not None and (not args.matrix or not args.profiles.is_dir()):
@@ -3743,7 +3755,9 @@ def main():
                         ROOT / "native/tests/TerrainReference.java", ROOT / "native/tests/WorldReference.java"], check=True)
         reference = [str(java), "-Xmx384M", "-cp", os.pathsep.join(map(str, (args.reference_jar, work)))]
         if args.package_profiles:
-            write_release_profiles(reference, args.package_profiles)
+            profiles = work / "profiles"
+            write_release_profiles(reference, profiles)
+            subprocess.run([args.native, "pack-profiles", profiles, args.package_profiles], check=True)
             return
         terrain, rules = make_tables(reference, work, "1.19.4", 3337, 671)
         world = work / "source"
@@ -3893,9 +3907,8 @@ def main():
         for name, compare in scenarios:
             with TemporaryDirectory(dir=work) as directory:
                 compare(args, reference, Path(directory) / name)
-        if os.name == "nt":
-            with TemporaryDirectory(dir=work) as directory:
-                compare_windows_launcher(args, reference, Path(directory) / "windows-launcher")
+        with TemporaryDirectory(dir=work) as directory:
+            compare_launcher(args, reference, Path(directory) / "launcher")
         with TemporaryDirectory(dir=work) as directory:
             compare_linked_portals(args, reference, Path(directory) / "linked-portals", terrain, rules)
         region = work / "r.0.0.mca"

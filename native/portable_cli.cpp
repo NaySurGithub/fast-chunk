@@ -292,7 +292,7 @@ int runPortableCli(int argc, fs::path::value_type** argv) {
     if (const auto conversion = parseConversion(argc, argv)) {
         try {
             const auto format = fs::path(conversion->format).string();
-            const auto profile = findBedrockProfile(directory / "profiles", conversion->input, format);
+            const auto profile = findBedrockProfile(directory / "conversion-tables.bin", conversion->input, format);
             if (profile) {
                 const auto start = std::chrono::steady_clock::now();
                 WorldSettingsOverrides overrides;
@@ -301,8 +301,7 @@ int runPortableCli(int argc, fs::path::value_type** argv) {
                         overrides.*settingsOptions[i].destination = settingsJson(conversion->settings[i]);
                     }
                 }
-                writeBedrockWorld(conversion->input, *profile / "terrain.fcb", *profile / "level.nbt",
-                                  conversion->output, &overrides);
+                writeBedrockWorld(conversion->input, profile, conversion->output, &overrides);
                 const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - start).count();
                 std::cout << "100%\nConversion complete! Took " << milliseconds << "ms\n";

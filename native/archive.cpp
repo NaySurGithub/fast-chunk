@@ -5,6 +5,7 @@
 #include "java_text.h"
 #include "world_version.h"
 #include "portable_cli.h"
+#include "profile_pack.h"
 #include "schematic.h"
 
 #include <miniz.h>
@@ -268,13 +269,18 @@ int main(int argc, char** argv) {
         if (argc == 3 && fs::path(argv[1]) == "detect") {
             return fast_chunk::detectWorldVersion(argv[2], std::cout) ? 0 : 2;
         }
+        if ((argc == 4 || (argc == 5 && fs::path(argv[4]) == "fast")) && fs::path(argv[1]) == "pack-profiles") {
+            fast_chunk::packProfiles(argv[2], argv[3], argc == 5);
+            fast_chunk::verifyProfiles(argv[2], argv[3]);
+            return 0;
+        }
         if (argc == 4 && fs::path(argv[1]) == "schematic") {
             const auto height = fast_chunk::writeSchematicWorld(argv[2], argv[3]);
             std::cout << "{\"height\":" << height << "}\n";
             return 0;
         }
         if (argc == 4 && fs::path(argv[1]) == "java-bedrock-level") {
-            const auto level = fast_chunk::convertBedrockLevel(argv[2], argv[3]);
+            const auto level = fast_chunk::convertBedrockLevel(argv[2], fast_chunk::profileFromFiles({}, argv[3]));
 #ifdef _WIN32
             _setmode(_fileno(stdout), _O_BINARY);
 #endif
@@ -283,7 +289,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 6 && fs::path(argv[1]) == "java-bedrock-world") {
-            fast_chunk::writeBedrockWorld(argv[2], argv[3], argv[4], argv[5]);
+            fast_chunk::writeBedrockWorld(argv[2], fast_chunk::profileFromFiles(argv[3], argv[4]), argv[5]);
             return 0;
         }
         if (argc == 7 && fs::path(argv[1]) == "java-bedrock-profile") {
@@ -291,7 +297,7 @@ int main(int argc, char** argv) {
                 argv[5], fs::path(argv[6]).string(), std::cout) ? 0 : 2;
         }
         if (argc == 5 && fs::path(argv[1]) == "java-bedrock-terrain-db") {
-            fast_chunk::writeBedrockTerrainDatabase(argv[2], argv[3], argv[4]);
+            fast_chunk::writeBedrockTerrainDatabase(argv[2], fast_chunk::profileFromFiles(argv[3], {}), argv[4]);
             return 0;
         }
         if (argc == 5 && fs::path(argv[1]) == "anvil-chunk") {
@@ -303,7 +309,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
                 _setmode(_fileno(stdout), _O_BINARY);
 #endif
-                fast_chunk::writeBedrockTerrain(argv[2], argv[3], std::cout);
+                fast_chunk::writeBedrockTerrain(argv[2], fast_chunk::profileFromFiles(argv[3], {}), std::cout);
                 if (!std::cout.flush()) throw std::runtime_error("Cannot finish writing Bedrock terrain");
                 return 0;
             }
@@ -316,6 +322,7 @@ int main(int argc, char** argv) {
             }
         }
         std::cerr << "Usage: fast-chunk-native <extract|pack> <input> <output> or detect <level.dat>\n"
+                     "       fast-chunk-native pack-profiles <generated tables> <output> [fast]\n"
                      "       fast-chunk-native schematic <file.schem|file.schematic> <Java world>\n"
                      "       fast-chunk-native anvil-chunk <region.mca> <x> <z>\n"
                      "       fast-chunk-native java-bedrock-terrain <region.mca|world> <terrain-mappings>\n"

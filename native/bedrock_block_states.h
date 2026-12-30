@@ -2,7 +2,6 @@
 
 #include "java_text.h"
 
-#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
@@ -14,7 +13,7 @@ inline constexpr std::int32_t modernBedrockBlockProtocol = 388;
 // Reads the registered Bedrock resolver rules emitted alongside a terrain profile.
 class BedrockBlockStates {
 public:
-    BedrockBlockStates(const std::filesystem::path& path, const ConversionVersions& versions);
+    BedrockBlockStates(std::vector<std::uint8_t> document, const ConversionVersions& versions);
 
     nbt::Tag sourceStates(std::uint32_t source) const;
 

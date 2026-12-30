@@ -32,8 +32,8 @@ def main():
     if not executable.is_file():
         raise RuntimeError(f"The graphical launcher is missing: {executable}")
     resources = executable.parent / "resources" if not platform.startswith("macos-") else executable.parent.parent / "Resources"
-    if not (resources / "app.asar").is_file() or not (resources / "native/profiles").is_dir():
-        raise RuntimeError(f"The graphical package is missing its UI or native profiles: {resources}")
+    if not (resources / "app.asar").is_file() or not (resources / "native/conversion-tables.bin").is_file():
+        raise RuntimeError(f"The graphical package is missing its UI or conversion tables: {resources}")
 
     artifacts = ROOT / "build/desktop-artifacts"
     artifacts.mkdir(parents=True, exist_ok=True)

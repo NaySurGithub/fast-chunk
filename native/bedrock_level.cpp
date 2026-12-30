@@ -47,22 +47,6 @@ Bytes readFile(const std::filesystem::path& path) {
     return bytes;
 }
 
-Bytes readLevelRules(const std::filesystem::path& path) {
-    auto bytes = readFile(path);
-    constexpr std::string_view magic = "FCNZ";
-    if (bytes.size() < magic.size() || !std::equal(magic.begin(), magic.end(), bytes.begin())) return bytes;
-    constexpr std::size_t headerSize = 8;
-    if (bytes.size() <= headerSize) throw std::runtime_error("Truncated compressed level rules");
-    std::uint32_t size = 0;
-    for (std::size_t i = magic.size(); i < headerSize; ++i) size = (size << 8) | bytes[i];
-    if (size == 0 || size > maxLevelBytes) throw std::runtime_error("Invalid decompressed level rules size");
-    try {
-        return decodeZlibExact(std::span<const std::uint8_t>(bytes).subspan(headerSize), size);
-    } catch (const std::runtime_error&) {
-        throw std::runtime_error("Invalid compressed level rules");
-    }
-}
-
 Tag javaCompound(std::span<const std::uint8_t> data) {
     const auto root = Tag::root(data, std::endian::big);
     if (const auto payload = root.child("data", Type::compound)) return *payload;
@@ -3708,7 +3692,7 @@ Bytes dimensionNameTable(const DimensionRegistry& registry) {
     return namedCompound({{"entries", {Type::compound, compoundBytes(entries)}}});
 }
 
-BedrockLevelData convertSettings(const std::filesystem::path& javaLevel, const std::filesystem::path& manifest,
+BedrockLevelData convertSettings(const std::filesystem::path& javaLevel, const std::shared_ptr<const ConversionProfile>& profile,
                                  bool includePlayer, std::optional<ConversionOptions> suppliedOptions = std::nullopt,
                                  ConversionDiagnosticSink reportMissing = {},
                                  const WorldSettingsOverrides* overrides = nullptr,
@@ -3716,7 +3700,7 @@ BedrockLevelData convertSettings(const std::filesystem::path& javaLevel, const s
     const auto data = decodeJava(JavaCompression::gzip, readFile(javaLevel), maxLevelBytes);
     const auto input = javaCompound(data);
     const auto version = lookup(input, "Version.Id");
-    auto manifestData = readLevelRules(manifest);
+    auto manifestData = profile->read(ProfileTable::level);
     const auto rules = Tag::root(manifestData, std::endian::little);
     const auto versions = ConversionVersions::fromTables(
         field(rules, "javaVersion", Type::integer).asInt(),
@@ -3849,11 +3833,10 @@ BedrockLevelData convertSettings(const std::filesystem::path& javaLevel, const s
             });
         }
         mappings->reportMissing = result.reportMissing ? result.reportMissing : result.reportConversionWarning;
-        const auto statePath = manifest.parent_path() / "block-states.nbt.zlib";
-        if (result.options.blockRemappings && std::filesystem::is_regular_file(statePath)) {
-            result.blockStateRules = [statePath, versions, rules = std::make_shared<std::optional<BedrockBlockStates>>()]
+        if (result.options.blockRemappings && profile->has(ProfileTable::blockStates)) {
+            result.blockStateRules = [profile, versions, rules = std::make_shared<std::optional<BedrockBlockStates>>()]
                 () -> const BedrockBlockStates& {
-                    if (!*rules) rules->emplace(statePath, versions);
+                    if (!*rules) rules->emplace(profile->read(ProfileTable::blockStates), versions);
                     return **rules;
                 };
         }
@@ -4058,17 +4041,17 @@ void ConversionVersions::validate() const {
     }
 }
 
-Bytes convertBedrockLevel(const std::filesystem::path& javaLevel, const std::filesystem::path& manifest) {
-    return convertSettings(javaLevel, manifest, false).level;
+Bytes convertBedrockLevel(const std::filesystem::path& javaLevel, const std::shared_ptr<const ConversionProfile>& profile) {
+    return convertSettings(javaLevel, profile, false).level;
 }
 
 BedrockLevelData convertBedrockWorldSettings(const std::filesystem::path& javaLevel,
-                                             const std::filesystem::path& manifest,
+                                             const std::shared_ptr<const ConversionProfile>& profile,
                                              std::optional<ConversionOptions> options,
                                              ConversionDiagnosticSink reportMissing,
                                              const WorldSettingsOverrides* overrides,
                                              ConversionDiagnosticSink reportConversionWarning) {
-    return convertSettings(javaLevel, manifest, true, std::move(options), std::move(reportMissing), overrides,
+    return convertSettings(javaLevel, profile, true, std::move(options), std::move(reportMissing), overrides,
                            std::move(reportConversionWarning));
 }
 

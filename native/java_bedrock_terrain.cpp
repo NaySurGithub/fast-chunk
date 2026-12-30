@@ -37,8 +37,6 @@ using nbt::Tag;
 using nbt::Type;
 
 constexpr std::size_t blocksPerSection = 4096;
-constexpr std::size_t maxTerrainMappingsBytes = 32 * 1024 * 1024;
-constexpr std::uint32_t compressedTerrainMagic = 0x4643425A; // FCBZ
 constexpr std::uint8_t subchunkKeyType = 0x2F;
 constexpr std::uint8_t biomeKeyType = 0x2B;
 constexpr std::uint8_t solidBlock = 64;
@@ -192,33 +190,16 @@ std::string blockName(std::string_view id, std::optional<Tag> properties);
 
 class TerrainMappings {
 public:
-    explicit TerrainMappings(const std::filesystem::path& path, bool world = false,
+    explicit TerrainMappings(std::shared_ptr<const ConversionProfile> profile, bool world = false,
                              const BlockRemappings* remapping = nullptr, BlockStateRules rules = {},
                              bool customIdentifiers = true, ConversionDiagnosticSink diagnostics = {})
         : remapping_(remapping), customIdentifiers_(customIdentifiers), sharedRules_(std::move(rules)),
-          diagnostics_(std::move(diagnostics)), rulesPath_(path.parent_path() / "block-states.nbt.zlib") {
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if (!file) throw std::runtime_error("Cannot open block mappings");
-        const auto size = file.tellg();
-        if (size < 0 || size > static_cast<std::streamoff>(maxTerrainMappingsBytes)) {
-            throw std::runtime_error("Block mappings exceed the supported size");
-        }
-        bytes_.resize(static_cast<std::size_t>(size));
-        file.seekg(0);
-        if (!file.read(reinterpret_cast<char*>(bytes_.data()), size)) {
-            throw std::runtime_error("Truncated block mappings");
-        }
-        MappingReader envelope(bytes_);
-        if (envelope.integer(4) == compressedTerrainMagic) {
-            const auto decompressedSize = envelope.integer(4);
-            if (decompressedSize == 0 || decompressedSize > maxTerrainMappingsBytes) {
-                throw std::runtime_error("Decompressed block mappings exceed the supported size");
-            }
-            bytes_ = decodeZlibExact(envelope.take(bytes_.size() - 8), decompressedSize);
-        }
+          diagnostics_(std::move(diagnostics)), profile_(std::move(profile)) {
+        bytes_ = profile_->read(ProfileTable::terrain);
         MappingReader input(bytes_);
         const auto format = input.integer(4);
-        const bool hasTileDiagnostics = format == 0x46434238;
+        const bool hasInlineDiagnostics = format == 0x46434239;
+        const bool hasTileDiagnostics = hasInlineDiagnostics || format == 0x46434238;
         hasBlockDiagnostics_ = hasTileDiagnostics || format == 0x46434237;
         const bool hasStatelessTargets = hasBlockDiagnostics_ || format == 0x46434236 || format == 0x46434235;
         const bool fullBlocks = hasStatelessTargets || format == 0x46434234;
@@ -257,6 +238,10 @@ public:
                     entry.coordinates[axis] = static_cast<std::uint16_t>(field->payload().data() - document.data());
                 }
                 tile = &tiles_.emplace_front(entry);
+            }
+            if (hasInlineDiagnostics) {
+                const auto message = input.text();
+                if (!message.empty() && diagnostics_) blockDiagnostics_.try_emplace(identity, message);
             }
             BlockMapping block{identity, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0,
                                static_cast<std::uint8_t>(flags), nbt, name, tile};
@@ -310,7 +295,7 @@ public:
         } else if (remapping_ && !numericBlocks_.empty()) {
             throw std::runtime_error("Conversion profile has no numeric Java block names");
         }
-        if (hasBlockDiagnostics_) {
+        if (hasBlockDiagnostics_ && !hasInlineDiagnostics) {
             const auto diagnosed = input.integer(4);
             if (diagnosed > count) throw std::runtime_error("Invalid Bedrock block diagnostics");
             if (diagnostics_) blockDiagnostics_.reserve(diagnosed);
@@ -398,7 +383,7 @@ private:
 
     const BedrockBlockStates& blockStateRules() const {
         if (sharedRules_) return sharedRules_();
-        if (!stateRules_) stateRules_.emplace(rulesPath_, versions_);
+        if (!stateRules_) stateRules_.emplace(profile_->read(ProfileTable::blockStates), versions_);
         return *stateRules_;
     }
 
@@ -594,7 +579,7 @@ private:
     BlockStateRules sharedRules_;
     ConversionDiagnosticSink diagnostics_;
     std::unordered_map<std::uint32_t, std::string_view> blockDiagnostics_;
-    std::filesystem::path rulesPath_;
+    std::shared_ptr<const ConversionProfile> profile_;
     mutable std::optional<BedrockBlockStates> stateRules_;
     std::unordered_set<std::string_view> stateless_;
     std::optional<std::int32_t> blockVersion_;
@@ -2307,9 +2292,9 @@ void collectPortals(const std::filesystem::path& directory, const Dimension& dim
 
 } // namespace
 
-void streamBedrockTerrain(const std::filesystem::path& input, const std::filesystem::path& mappingFile,
+void streamBedrockTerrain(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
                           const BedrockRecordSink& sink) {
-    const TerrainMappings mappings(mappingFile);
+    const TerrainMappings mappings(profile);
     const auto dimension = overworldDimension(input, mappings.versions().java >= 4786);
     const BiomeWriter biomes;
     if (!std::filesystem::is_directory(input)) {
@@ -2321,11 +2306,11 @@ void streamBedrockTerrain(const std::filesystem::path& input, const std::filesys
     }
 }
 
-void streamBedrockWorldTerrain(const std::filesystem::path& mappingFile,
+void streamBedrockWorldTerrain(const std::shared_ptr<const ConversionProfile>& profile,
                                const BedrockRecordSink& sink, const BedrockRecordSink& mergeRecords,
                                const BedrockLevelData& settings,
                                const MapIndices& maps) {
-    const TerrainMappings mappings(mappingFile, true, settings.options.blockRemappings.get(), settings.blockStateRules,
+    const TerrainMappings mappings(profile, true, settings.options.blockRemappings.get(), settings.blockStateRules,
                                    settings.options.customIdentifiers,
                                    settings.reportMissing ? settings.reportMissing : settings.reportConversionWarning);
     if (mappings.versions() != settings.versions) {
@@ -2369,9 +2354,9 @@ void streamBedrockWorldTerrain(const std::filesystem::path& mappingFile,
     writeBedrockPortals(portals, sink);
 }
 
-void writeBedrockTerrain(const std::filesystem::path& input, const std::filesystem::path& mappingFile,
+void writeBedrockTerrain(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
                          std::ostream& output) {
-    streamBedrockTerrain(input, mappingFile, [&](auto key, auto payload) {
+    streamBedrockTerrain(input, profile, [&](auto key, auto payload) {
         std::array<char, 5> header{};
         for (unsigned i = 0; i < 4; ++i) header[i] = static_cast<char>(payload.size() >> (i * 8));
         header[4] = static_cast<char>(key.size());

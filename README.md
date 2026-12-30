@@ -287,7 +287,7 @@ engine ships with its own Java runtime.
 ./fast-chunk -i "/path/to/Java world" -f BEDROCK_1_20_80 -o "/path/to/Bedrock world"
 ```
 
-The launcher selects C++ for the bundled Java-to-Bedrock profiles. The native
+The launcher selects C++ for the bundled Java-to-Bedrock conversion tables. The native
 path accepts the usual `--converterSettings`, `--worldSettings`, `--dimensionRegistry`,
 `--dimensionMappings`, `--biomeMappings`, and `--pruning` switches with either
 inline JSON or a settings file. It also reads the `mapConversion`,
@@ -356,17 +356,16 @@ conversion improvements.
 The [release workflow](.github/workflows/release.yml) packages the CLI
 without Electron and verifies native and bundled-runtime conversions on
 each target. The [CI workflow](.github/workflows/ci.yml) compares native
-output with the pinned Chunker 1.22.1 JAR. Each archive includes all 3,953
-profiles under `profiles/`, covering 67 Java sources and 59 Bedrock targets.
-After extraction, the profiles use about 929 MiB for terrain tables, 234 MiB
-for level rules, and 437 MiB for block state rules. The terrain and level tables
-would use about 17.66 GiB and 2.30 GiB uncompressed, respectively. The C++
-converter reads the compressed profiles directly and also accepts uncompressed
-tables.
-Profile generation reuses one JVM per Java source version at build time.
-Generating the same 18 profiles took 27.7 s in batches and 80.2 s with
-separate launches in the local test. All 18 profiles produced the same
-conversion output and diagnostics as Chunker on their test worlds.
+output with the pinned Chunker 1.22.1 JAR.
+
+Each archive includes `conversion-tables.bin`, a 24 MB file which covers all
+3,953 pairs of 67 Java sources and 59 Bedrock targets. Most table entries only
+depend on one of both versions, so the file stores one part per Java version and
+one part per Bedrock version, and the converter joins the two parts it needs.
+Archives up to 1.3.0 held a separate set of tables for every pair, which used
+1.6 GiB. `fast-chunk pack-profiles <directory> <file>` builds the file from
+generated tables, then compares every pair with its source.
+Table generation reuses one JVM per Java source version at build time.
 
 ### Desktop development
 
@@ -375,21 +374,21 @@ a C++20 compiler and Python 3 alongside the upstream requirements below. Set `JA
 to a JDK, and ensure its `java` executable is on your `PATH` for development runs.
 
 ```sh
-./gradlew :app:buildNativeProfiles
+./gradlew :app:buildConversionTables
 cd app
 npm ci
 npm start
 ```
 
-The desktop session uses the C++ converter for available profiles when it can
+The desktop session uses the C++ converter for available versions when it can
 apply the selected settings. Both engines use the existing progress, cancellation
-and world download flow. Native profiles are generated from the CLI JAR at build
+and world download flow. The conversion tables are generated from the CLI JAR at build
 time and included in the desktop resources. Dimension remapping, custom
 dimensions, biome remapping, pruning, and supported world settings use the same
 path from the desktop settings.
 
-For a local app bundle, build the CLI and profiles with
-`./gradlew :cli:jpackage :app:buildNativeProfiles` from the repository root, then run `npm run build --prefix ui` and
+For a local app bundle, build the CLI and conversion tables with
+`./gradlew :cli:jpackage :app:buildConversionTables` from the repository root, then run `npm run build --prefix ui` and
 `npm run package --prefix electron` from `app`. The macOS development bundle
 can be ad hoc signed locally with `codesign --force --deep --sign - <app path>`.
 

@@ -1,9 +1,7 @@
 #include "bedrock_block_states.h"
 
 #include "bedrock_level.h"
-#include "compression.h"
 
-#include <fstream>
 #include <stdexcept>
 
 namespace fast_chunk {
@@ -11,19 +9,6 @@ namespace {
 
 using nbt::Tag;
 using nbt::Type;
-
-std::vector<std::uint8_t> readDocument(const std::filesystem::path& path) {
-    constexpr std::size_t limit = 32 * 1024 * 1024;
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    const auto length = file.tellg();
-    if (length <= 0 || length > limit) throw std::runtime_error("Cannot read Bedrock block state rules");
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), length)) {
-        throw std::runtime_error("Truncated Bedrock block state rules");
-    }
-    return decodeJava(JavaCompression::zlib, bytes, limit);
-}
 
 Tag field(Tag parent, std::string_view key, Type type) {
     const auto value = parent.child(key, type);
@@ -93,8 +78,8 @@ BedrockBlockStates::ResolverRules::ResolverRules(Tag data) {
     if (const auto found = data.child("extra", Type::integer)) extra = found->asInt();
 }
 
-BedrockBlockStates::BedrockBlockStates(const std::filesystem::path& path, const ConversionVersions& versions)
-    : document_(readDocument(path)) {
+BedrockBlockStates::BedrockBlockStates(std::vector<std::uint8_t> document, const ConversionVersions& versions)
+    : document_(std::move(document)) {
     const auto root = Tag::root(document_, std::endian::little);
     if (ConversionVersions::fromTables(field(root, "javaVersion", Type::integer).asInt(),
                                        field(root, "bedrockVersion", Type::integer).asInt()) != versions) {

@@ -67,7 +67,8 @@
           "LICENSE-lz4.txt",
           "LICENSE-leveldb.txt",
           "LICENSE-zlib.txt",
-          "profiles/**/*"
+          "LICENSE-zstd.txt",
+          "conversion-tables.bin"
         ]
       },
       {

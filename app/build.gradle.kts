@@ -40,16 +40,21 @@ tasks.register<NpmTask>("test") {
 val cliJar = providers.provider {
     project(":cli").tasks.named<AbstractArchiveTask>("shadowJar").get().archiveFile.get()
 }
-val nativeProfiles = rootProject.layout.projectDirectory.dir("native/build/package/profiles")
-val buildNativeProfiles = tasks.register<Exec>("buildNativeProfiles") {
+val buildNative = tasks.register<NpmTask>("buildNative") {
     group = "build"
-    description = "Generate the native Java-to-Bedrock profiles for the desktop app"
-    dependsOn(":cli:shadowJar")
+    description = "Build the native converter"
+    args.set(listOf("run", "build:native", "--prefix", "electron"))
+}
+val conversionTables = rootProject.layout.projectDirectory.file("native/build/package/conversion-tables.bin")
+val buildConversionTables = tasks.register<Exec>("buildConversionTables") {
+    group = "build"
+    description = "Generate the native Java-to-Bedrock conversion tables for the desktop app"
+    dependsOn(":cli:shadowJar", buildNative)
     workingDir(rootProject.projectDir)
     inputs.file(cliJar)
     inputs.files(fileTree("../native/tests") { include("*.java", "*.py") })
     inputs.dir("../cli/data/java")
-    outputs.dir(nativeProfiles)
+    outputs.file(conversionTables)
     doFirst {
         val windows = Os.isFamily(Os.FAMILY_WINDOWS)
         val javaHome = System.getenv("JAVA_HOME")
@@ -59,7 +64,7 @@ val buildNativeProfiles = tasks.register<Exec>("buildNativeProfiles") {
         commandLine(
             if (windows) "python" else "python3",
             "native/tests/world_parity.py", "native/build/package/fast-chunk-native", cliJar.get().asFile.absolutePath,
-            "--java", java, "--package-profiles", nativeProfiles.asFile.absolutePath
+            "--java", java, "--package-profiles", conversionTables.asFile.absolutePath
         )
     }
 }
@@ -76,7 +81,7 @@ tasks.register<NpmTask>("build") {
 
     // Ensure dependencies are installed, the tests pass and we have a packagedChunker
     val jpackage = project(":cli").tasks.named("jpackage");
-    dependsOn("installDependencies", "test", jpackage, buildNativeProfiles)
+    dependsOn("installDependencies", "test", jpackage, buildConversionTables)
 
     // Copy results
     var buildType = "unknown";
@@ -104,5 +109,5 @@ tasks.register<NpmTask>("start") {
 
     // Ensure dependencies are installed and we have a chunker build
     val cliBuild = project(":cli").tasks.named("build");
-    dependsOn("installDependencies", cliBuild, buildNativeProfiles)
+    dependsOn("installDependencies", cliBuild, buildConversionTables)
 }

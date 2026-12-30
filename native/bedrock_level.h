@@ -116,6 +116,8 @@ struct Dimension {
     std::size_t biomeHeight;
 };
 
+class ConversionProfile;
+
 class DimensionRegistry {
 public:
     DimensionRegistry(const std::filesystem::path& world, bool namespaced, const ConversionOptions& options);
@@ -171,13 +173,13 @@ struct BedrockLevelData {
 bool hasCavesAndCliffsDataPack(const std::filesystem::path& world);
 
 BedrockLevelData convertBedrockWorldSettings(const std::filesystem::path& javaLevel,
-                                            const std::filesystem::path& rules,
+                                            const std::shared_ptr<const ConversionProfile>& profile,
                                             std::optional<ConversionOptions> options = std::nullopt,
                                             ConversionDiagnosticSink reportMissing = {},
                                             const WorldSettingsOverrides* overrides = nullptr,
                                             ConversionDiagnosticSink reportConversionWarning = {});
 
 std::vector<std::uint8_t> convertBedrockLevel(const std::filesystem::path& javaLevel,
-                                              const std::filesystem::path& rules);
+                                              const std::shared_ptr<const ConversionProfile>& profile);
 
 } // namespace fast_chunk

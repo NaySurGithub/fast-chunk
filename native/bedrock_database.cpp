@@ -104,7 +104,7 @@ void writeDatabase(const std::filesystem::path& output, WriteRecords writeRecord
     }
 }
 
-void writeWorld(const std::filesystem::path& input, const std::filesystem::path& mappings,
+void writeWorld(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
                 const std::filesystem::path& output, const BedrockLevelData& settings, std::ostream* progress = nullptr) {
     if (!std::filesystem::create_directory(output)) {
         throw std::runtime_error("Bedrock world output already exists");
@@ -113,7 +113,7 @@ void writeWorld(const std::filesystem::path& input, const std::filesystem::path&
     try {
         writeDatabase(output / "db", [&](const BedrockRecordSink& sink, const BedrockRecordSink& merge) {
             const auto maps = settings.options.convertMaps ? settings.writeMaps(input, sink) : MapIndices{};
-            streamBedrockWorldTerrain(mappings, sink, merge, settings, maps);
+            streamBedrockWorldTerrain(profile, sink, merge, settings, maps);
             if (settings.writeLodestones) settings.writeLodestones(sink);
             if (!settings.chunkMetadataDictionary.empty()) {
                 constexpr std::string_view key = "LevelChunkMetaDataDictionary";
@@ -142,33 +142,34 @@ void writeWorld(const std::filesystem::path& input, const std::filesystem::path&
 
 } // namespace
 
-std::optional<std::filesystem::path> findBedrockProfile(const std::filesystem::path& profiles,
+std::shared_ptr<const ConversionProfile> findBedrockProfile(const std::filesystem::path& profiles,
     const std::filesystem::path& input, std::string_view format) {
     if (format.starts_with("BEDROCK_1_")) format.remove_prefix(10);
     else if (format.starts_with("BEDROCK_R")) format.remove_prefix(9);
-    else return std::nullopt;
+    else return nullptr;
     if (format.empty() || format.find_first_not_of("0123456789_") != format.npos ||
-        !std::filesystem::is_directory(input)) return std::nullopt;
+        !std::filesystem::is_directory(input)) return nullptr;
     std::string target = "1.";
     for (const auto digit : format) target.push_back(digit == '_' ? '.' : digit);
     if (format.find('_') == format.npos) target += ".0";
     const auto source = detectJavaRelease(input / "level.dat");
-    if (!source) return std::nullopt;
-    const auto profile = profiles / ("java-" + *source + "-bedrock-" + target);
-    if (!std::filesystem::is_regular_file(profile / "terrain.fcb") ||
-        !std::filesystem::is_regular_file(profile / "level.nbt")) return std::nullopt;
-    return profile;
+    if (!source) return nullptr;
+    // The packaged programs hold a single file, while tests use freshly generated tables.
+    if (std::filesystem::is_regular_file(profiles)) return ProfilePack::open(profiles)->find(*source, target);
+    const auto directory = profiles / ("java-" + *source + "-bedrock-" + target);
+    const auto profile = profileFromFiles(directory / "terrain.fcb", directory / "level.nbt");
+    return profile->has(ProfileTable::terrain) && profile->has(ProfileTable::level) ? profile : nullptr;
 }
 
-void writeBedrockTerrainDatabase(const std::filesystem::path& input, const std::filesystem::path& mappings,
+void writeBedrockTerrainDatabase(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
                                  const std::filesystem::path& output) {
     writeDatabase(output, [&](const BedrockRecordSink& sink, const BedrockRecordSink&) {
-        streamBedrockTerrain(input, mappings, sink);
+        streamBedrockTerrain(input, profile, sink);
     });
 }
 
-void writeBedrockWorld(const std::filesystem::path& input, const std::filesystem::path& mappings,
-                       const std::filesystem::path& levelRules, const std::filesystem::path& output,
+void writeBedrockWorld(const std::filesystem::path& input, const std::shared_ptr<const ConversionProfile>& profile,
+                       const std::filesystem::path& output,
                        const WorldSettingsOverrides* overrides) {
     std::set<std::pair<std::string, std::string>> missing;
     const auto reportWarning = [&](std::string_view type, std::string_view value) {
@@ -180,8 +181,8 @@ void writeBedrockWorld(const std::filesystem::path& input, const std::filesystem
         }
         std::cerr << "Missing " << category << " mapping for " << value << '\n';
     };
-    const auto settings = convertBedrockWorldSettings(input / "level.dat", levelRules, std::nullopt, {}, overrides, reportWarning);
-    writeWorld(input, mappings, output, settings);
+    const auto settings = convertBedrockWorldSettings(input / "level.dat", profile, std::nullopt, {}, overrides, reportWarning);
+    writeWorld(input, profile, output, settings);
 }
 
 bool writeDesktopBedrockWorld(const std::filesystem::path& profiles, const std::filesystem::path& input,
@@ -190,11 +191,11 @@ bool writeDesktopBedrockWorld(const std::filesystem::path& profiles, const std::
     if (!profile) return false;
 
     std::set<std::pair<std::string, std::string>> missing;
-    const auto settings = convertBedrockWorldSettings(input / "level.dat", *profile / "level.nbt",
+    const auto settings = convertBedrockWorldSettings(input / "level.dat", profile,
         parseConversionOptions(options), [&](std::string_view type, std::string_view value) {
             missing.emplace(type, value);
         });
-    writeWorld(input, *profile / "terrain.fcb", output, settings, &report);
+    writeWorld(input, profile, output, settings, &report);
 
     const auto quote = [&report](std::string_view value) {
         constexpr std::string_view hex = "0123456789abcdef";

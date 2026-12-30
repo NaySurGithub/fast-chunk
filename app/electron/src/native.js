@@ -83,7 +83,7 @@ export async function convertNative(request, signal, onCompacting) {
     try {
         const world = path.join(staging, "world");
         let line;
-        const result = await runNative(["java-bedrock-profile", path.join(directory, "profiles"),
+        const result = await runNative(["java-bedrock-profile", path.join(directory, "conversion-tables.bin"),
             request.inputPath, request.outputType, world, JSON.stringify(settings)], signal, data => {
             if (data === "Compacting output") {
                 if (!signal.aborted) onCompacting?.();

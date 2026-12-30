@@ -17,7 +17,17 @@ FetchContent_Declare(
     SOURCE_SUBDIR build/cmake
 )
 set(LZ4_BUILD_CLI OFF)
-FetchContent_MakeAvailable(miniz lz4)
+set(ZSTD_BUILD_PROGRAMS OFF)
+set(ZSTD_BUILD_TESTS OFF)
+set(ZSTD_BUILD_SHARED OFF)
+set(ZSTD_LEGACY_SUPPORT OFF)
+FetchContent_Declare(
+    zstd
+    URL https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v1.5.7
+    URL_HASH SHA256=37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3
+    SOURCE_SUBDIR build/cmake
+)
+FetchContent_MakeAvailable(miniz lz4 zstd)
 
 # Build zlib statically so the Bedrock writer is self-contained on every platform.
 set(ZLIB_BUILD_TESTING OFF)
@@ -77,12 +87,13 @@ list(SORT state_names)
 list(JOIN state_names "\n" state_names)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vanilla_block_state_names.inc" CONTENT "${state_names}\n" @ONLY)
 
-add_executable(fast-chunk-native anvil.cpp archive.cpp bedrock_database.cpp bedrock_block_states.cpp bedrock_level.cpp compression.cpp java_bedrock_terrain.cpp java_text.cpp nbt.cpp portable_cli.cpp schematic.cpp world_version.cpp)
+add_executable(fast-chunk-native anvil.cpp archive.cpp bedrock_database.cpp bedrock_block_states.cpp bedrock_level.cpp compression.cpp java_bedrock_terrain.cpp java_text.cpp nbt.cpp portable_cli.cpp profile_pack.cpp schematic.cpp world_version.cpp)
 set(FAST_CHUNK_VERSION "dev" CACHE STRING "Fast-chunk CLI version")
 target_compile_definitions(fast-chunk-native PRIVATE FAST_CHUNK_VERSION="${FAST_CHUNK_VERSION}")
 target_compile_features(fast-chunk-native PRIVATE cxx_std_20)
 target_include_directories(fast-chunk-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(fast-chunk-native PRIVATE miniz lz4 leveldb ZLIB::ZLIBSTATIC)
+target_link_libraries(fast-chunk-native PRIVATE miniz lz4 leveldb ZLIB::ZLIBSTATIC libzstd_static)
+target_include_directories(fast-chunk-native PRIVATE "${zstd_SOURCE_DIR}/lib")
 if(MINGW)
     target_link_options(fast-chunk-native PRIVATE -municode)
 endif()
@@ -92,3 +103,4 @@ install(FILES "${miniz_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-miniz.t
 install(FILES "${lz4_SOURCE_DIR}/lib/LICENSE" DESTINATION . RENAME LICENSE-lz4.txt)
 install(FILES "${leveldb_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-leveldb.txt)
 install(FILES "${zlib_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-zlib.txt)
+install(FILES "${zstd_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-zstd.txt)

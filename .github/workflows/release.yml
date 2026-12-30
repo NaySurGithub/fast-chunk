@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       reuse_run:
-        description: Reuse profiles and completed packages from an earlier attempt of this release
+        description: Reuse conversion tables and completed packages from an earlier attempt of this release
         type: string
   push:
     tags: ['v*.*.*']
@@ -62,48 +62,57 @@ jobs:
             [[ "$GITHUB_REF_TYPE" == tag ]]
             [[ "$(gh api "repos/$GH_REPO/actions/runs/$REUSE_RUN" --jq .head_branch)" == "$GITHUB_REF_NAME" ]]
             assets=$(gh api "repos/$GH_REPO/actions/runs/$REUSE_RUN/artifacts" --jq '[.artifacts[] | select(.expired == false) | .name]')
-            jq -e 'index("conversion-profiles") != null' <<< "$assets" >/dev/null
+            jq -e 'index("conversion-tables") != null' <<< "$assets" >/dev/null
             targets=$(jq -c --argjson assets "$assets" \
               '[.[] | select(("fast-chunk-" + .platform) as $name | $assets | index($name) | not)]' <<< "$targets")
           fi
           echo "targets=$(jq -c . <<< "$targets")" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare the shared conversion profiles
+      - name: Prepare the shared conversion tables
         if: inputs.reuse_run == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          tables=native/build/package/conversion-tables.bin
+          mkdir -p "$(dirname "$tables")"
           previous=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
           if [[ -n "$previous" && "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
               git diff --quiet "$previous" "$GITHUB_SHA" -- cli/data/java \
                 native/tests/TerrainReference.java native/tests/WorldReference.java \
-                native/tests/terrain_parity.py native/tests/world_parity.py native/tests/fetch_reference.py; then
-            # The pinned reference jar and all profile-generation inputs are unchanged.
+                native/tests/terrain_parity.py native/tests/fetch_reference.py &&
+              [[ -z "$(git diff -G'^ +\(.?"[0-9.]+", [0-9]+\)' --name-only "$previous" "$GITHUB_SHA" -- native/tests/world_parity.py)" ]]; then
+            # The pinned reference jar and all inputs of the table generators are unchanged.
             base="fast-chunk-${previous#v}-linux-x64"
             bundle="$base.tar.gz"
-            mkdir -p native/build/package
             (
               cd "$RUNNER_TEMP"
               gh release download "$previous" --pattern "$bundle" --pattern "$bundle.sha256"
               sha256sum --check -- "$bundle.sha256"
             )
-            tar -xzf "$RUNNER_TEMP/$bundle" -C native/build/package --strip-components=1 "$base/profiles"
-            rm "$RUNNER_TEMP/$bundle" "$RUNNER_TEMP/$bundle.sha256"
-          else
+            if git diff --quiet "$previous" "$GITHUB_SHA" -- native/profile_pack.cpp; then
+              tar -xzf "$RUNNER_TEMP/$bundle" -C native/build/package --strip-components=1 "$base/conversion-tables.bin"
+            elif tar -xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP" --strip-components=1 "$base/profiles" 2>/dev/null; then
+              # Releases up to 1.3.0 hold one directory for each pair of versions.
+              cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+              cmake --build native/build --parallel
+              native/build/fast-chunk-native pack-profiles "$RUNNER_TEMP/profiles" "$tables"
+            fi
+          fi
+          if [[ ! -s "$tables" ]]; then
+            cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+            cmake --build native/build --parallel
             reference="$RUNNER_TEMP/chunker-cli-1.22.1.jar"
             python native/tests/fetch_reference.py "$reference"
-            python -u native/tests/world_parity.py native/build/fast-chunk-native "$reference" \
-              --package-profiles native/build/package/profiles
+            python -u native/tests/world_parity.py native/build/fast-chunk-native "$reference" --package-profiles "$tables"
           fi
-          tar -cf "$RUNNER_TEMP/profiles.tar" -C native/build/package profiles
 
       - uses: actions/upload-artifact@v7
         if: inputs.reuse_run == ''
         with:
-          name: conversion-profiles
-          path: ${{ runner.temp }}/profiles.tar
+          name: conversion-tables
+          path: native/build/package/conversion-tables.bin
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
@@ -153,22 +162,16 @@ jobs:
       - uses: actions/download-artifact@v8
         if: inputs.reuse_run == ''
         with:
-          name: conversion-profiles
-          path: native/build/release-profiles
+          name: conversion-tables
+          path: native/build/package
 
       - uses: actions/download-artifact@v8
         if: inputs.reuse_run != ''
         with:
-          name: conversion-profiles
-          path: native/build/release-profiles
+          name: conversion-tables
+          path: native/build/package
           github-token: ${{ github.token }}
           run-id: ${{ inputs.reuse_run }}
-
-      - name: Install shared profiles
-        shell: bash
-        run: |
-          tar -xf native/build/release-profiles/profiles.tar -C native/build/package
-          rm native/build/release-profiles/profiles.tar
 
       - uses: actions/setup-node@v6
         with:
@@ -250,7 +253,7 @@ jobs:
             'Portable command-line builds for Windows x64, Linux x64, and macOS on Intel and Apple Silicon.' \
             '' \
             'Import Sponge .schem files (formats 2 and 3) and MCEdit .schematic files as playable Java or Bedrock worlds with -i.' \
-            'Each archive includes the native Java-to-Bedrock profiles and the bundled Chunker compatibility engine.' \
+            'Each archive includes the native Java-to-Bedrock conversion tables and the bundled Chunker compatibility engine.' \
             'Archives labeled desktop contain the graphical application. Choose Select archive or schematic to import a .schem or .schematic file.' \
             'The command-line archives launch with fast-chunk (fast-chunk.exe on Windows).' > release-notes.md
           gh release create "$GITHUB_REF_NAME" artifacts/* \
