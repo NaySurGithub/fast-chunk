@@ -256,5 +256,9 @@ tasks.register<Exec>("nativeEngine") {
             "-jar", tasks.shadowJar.get().archiveFile.get().asFile.absolutePath,
             "-o", output.resolve("chunker-cli").absolutePath
         )
+        if (windows) {
+            args("-H:NativeLinkerOption=/MANIFEST:EMBED",
+                "-H:NativeLinkerOption=/MANIFESTINPUT:" + metadata.file("windows.manifest").asFile.absolutePath)
+        }
     }
 }

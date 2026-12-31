@@ -36,6 +36,9 @@
         "dir"
       ]
     },
+    "portable": {
+      "artifactName": "Fast-chunk-${version}.${ext}"
+    },
     "linux": {
       "executableName": "fast-chunk",
       "target": [

@@ -80,8 +80,10 @@ jobs:
           python native/tests/fetch_reference.py "$reference"
           native="native/build/package/fast-chunk-native"
           if [[ "$RUNNER_OS" == Windows ]]; then native="$native.exe"; fi
-          python -u native/tests/world_parity.py "$native" "$reference"
-          python -u native/tests/preview_parity.py "$native" "$reference"
+          java="$JAVA_HOME/bin/java"
+          if [[ "$RUNNER_OS" == Windows ]]; then java="$java.exe"; fi
+          python -u native/tests/world_parity.py "$native" "$reference" --java "$java"
+          python -u native/tests/preview_parity.py "$native" "$reference" --java "$java"
           engine="cli/build/libs/packaged/chunker-cli/chunker-cli"
           if [[ "$RUNNER_OS" == Windows ]]; then engine="$engine.exe"; fi
-          python -u native/tests/engine_parity.py "$engine" "$reference"
+          python -u native/tests/engine_parity.py "$engine" "$reference" --java "$java"

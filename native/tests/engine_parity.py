@@ -108,16 +108,16 @@ def warnings(output):
 
 def run_cases(engine, stock, reference, worlds, work):
     for source, target in CASES:
-        # Paths outside of the system encoding reach the engine as well.
-        case = work / f"{source} {target} é世"
+        case = work / f"{source} {target}"
         outputs = []
-        for side, command in (("stock", stock), ("engine", engine)):
+        # Chunker's own launcher on Windows only accepts paths in the system encoding.
+        for side, command in (("stock", stock), ("engine é世", engine)):
             result = subprocess.run([*command, "-i", worlds / source, "-f", target, "-o", case / side],
                                     capture_output=True, text=True, encoding="utf-8", errors="replace")
             assert result.returncode == 0 and (case / side / "level.dat").is_file(), (source, target, result.stdout[-500:], result.stderr[-2000:])
             outputs.append(warnings(result.stderr + result.stdout))
         assert outputs[0] == outputs[1], (source, target)
-        count = compare_worlds(reference, case / "stock", case / "engine", target, f"{source} to {target}")
+        count = compare_worlds(reference, case / "stock", (case / "engine é世").rename(case / "engine"), target, f"{source} to {target}")
         print(f"{source} to {target}: {count} entries and {len(outputs[0])} warnings matched Chunker", flush=True)
 
     # Every option of the command line, keeping the original NBT.

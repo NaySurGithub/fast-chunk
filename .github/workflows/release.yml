@@ -47,7 +47,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REUSE_RUN: ${{ inputs.reuse_run }}
         run: |
-          version=snapshot
+          version=0.0.0-snapshot
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             version=${GITHUB_REF_NAME#v}
@@ -196,7 +196,9 @@ jobs:
             node --test
             npm pkg set "version=$VERSION"
             node src/hook/pre-build.js
-            npm exec -- electron-builder --dir --publish never
+            targets=--dir
+            if [[ "$RUNNER_OS" == Windows ]]; then targets="--win dir portable"; fi
+            npm exec -- electron-builder $targets --publish never
           )
           python -u native/tests/package_desktop.py --version "$VERSION" --platform "$PLATFORM"
 
@@ -261,6 +263,7 @@ jobs:
             '' \
             'Import Sponge .schem files (formats 2 and 3) and MCEdit .schematic files as playable Java or Bedrock worlds with -i.' \
             'Each archive includes the native Java-to-Bedrock conversion tables and the compiled Chunker engine for all other conversions. No Java installation is needed.' \
+            'On Windows, Fast-chunk-'"$VERSION"'.exe is the graphical application in one file. The desktop archive holds the same application and starts faster.' \
             'Archives labeled desktop contain the graphical application. Choose Select archive or schematic to import a .schem or .schematic file.' \
             'The command-line archives launch with fast-chunk (fast-chunk.exe on Windows).' > release-notes.md
           gh release create "$GITHUB_REF_NAME" artifacts/* \
@@ -300,5 +303,6 @@ jobs:
             test -s "artifacts/fast-chunk-desktop-$VERSION-$name"
             test -s "artifacts/fast-chunk-desktop-$VERSION-$name.sha256"
           done
+          test -s "artifacts/Fast-chunk-$VERSION.exe"
           (cd artifacts && sha256sum --check -- *.sha256)
           gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
