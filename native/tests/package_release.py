@@ -60,6 +60,9 @@ def main():
     windows = args.platform == "windows-x64"
     extension = ".exe" if windows else ""
     launcher = (stage / f"fast-chunk-native{extension}").rename(stage / f"fast-chunk{extension}")
+    # Headers and libraries of the dependencies, and the graphical application, which has its own package.
+    for directory in ("bin", "desktop", "include", "lib", "share"):
+        shutil.rmtree(stage / directory, ignore_errors=True)
     shutil.copytree(ROOT / "cli/build/libs/packaged/chunker-cli", stage / "chunker-cli")
     shutil.copyfile(ROOT / "README.md", stage / "README.md")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE-Chunker.txt")

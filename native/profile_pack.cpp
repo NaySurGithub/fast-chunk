@@ -1,6 +1,7 @@
 #include "profile_pack.h"
 
 #include "compression.h"
+#include "desktop/bundle.h"
 #include "nbt.h"
 
 #include <zstd.h>
@@ -203,7 +204,12 @@ private:
 };
 
 ProfilePack::ProfilePack(const fs::path& path) : path_(path) {
-    std::ifstream file(path, std::ios::binary);
+    // The application holds the tables behind its own program.
+    const auto bundled = Bundle(path).locate("conversion-tables.bin");
+    const auto base = bundled ? bundled->offset : 0;
+    if (bundled) path_ = bundled->file;
+    std::ifstream file(path_, std::ios::binary);
+    file.seekg(static_cast<std::streamoff>(base));
     std::array<std::uint8_t, packMagic.size() + 4> start;
     if (!file.read(reinterpret_cast<char*>(start.data()), start.size()) || text(start).substr(0, packMagic.size()) != packMagic) {
         throw std::runtime_error("Invalid conversion table pack");
@@ -214,7 +220,7 @@ ProfilePack::ProfilePack(const fs::path& path) : path_(path) {
     Bytes directory(size);
     if (!file.read(reinterpret_cast<char*>(directory.data()), size)) throw std::runtime_error("Truncated conversion table pack");
     Reader input(directory);
-    std::uint64_t offset = start.size() + size;
+    std::uint64_t offset = base + start.size() + size;
     for (auto* releases : {&java_, &bedrock_}) {
         const auto count = input.varInt();
         for (std::uint64_t i = 0; i < count; ++i) {

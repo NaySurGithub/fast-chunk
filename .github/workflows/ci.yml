@@ -34,7 +34,13 @@ jobs:
         if: runner.os == 'Linux'
         run: ./gradlew :cli:build --console=plain
 
-      - name: Build the native converter
+      - name: Install the web engine
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev
+
+      - name: Build the native programs
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then

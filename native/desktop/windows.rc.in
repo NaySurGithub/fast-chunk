@@ -1,0 +1,24 @@
+#include <winver.h>
+
+1 ICON "@CMAKE_CURRENT_LIST_DIR@/icon.ico"
+
+1 VERSIONINFO
+FILEVERSION @FAST_CHUNK_VERSION_NUMBERS@
+PRODUCTVERSION @FAST_CHUNK_VERSION_NUMBERS@
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Fast-chunk"
+            VALUE "FileVersion", "@FAST_CHUNK_VERSION@"
+            VALUE "ProductName", "Fast-chunk"
+            VALUE "ProductVersion", "@FAST_CHUNK_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

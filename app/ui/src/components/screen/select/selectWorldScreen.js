@@ -69,7 +69,7 @@ export class SelectWorldScreen extends BaseScreen {
         }));
     };
 
-    handleData = (files) => {
+    handleData = async (files) => {
         let self = this;
 
         if (files.length > 1) {
@@ -83,7 +83,7 @@ export class SelectWorldScreen extends BaseScreen {
             for (let i = 0; i < files.length; i++) {
                 let file = files[i];
                 if (file.path.endsWith("/level.dat")) {
-                    let fullPath = window.chunker.getPathForFile(file.file);
+                    let fullPath = await window.chunker.getPathForFile(file.file, file.path);
                     level = fullPath.substring(0, fullPath.lastIndexOf("level.dat"));
                 }
             }
@@ -94,7 +94,7 @@ export class SelectWorldScreen extends BaseScreen {
                 this.setState({selected: false, detecting: false, processing: false});
             }
         } else {
-            let fullPath = window.chunker.getPathForFile(files[0].file);
+            let fullPath = await window.chunker.getPathForFile(files[0].file, files[0].path);
             this.setState({selected: files[0].path.split('/')[1], filePath: fullPath, filePathDirectory: false});
         }
     };

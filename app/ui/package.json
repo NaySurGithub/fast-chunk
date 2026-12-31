@@ -1,7 +1,7 @@
 {
   "name": "chunker-ui",
   "private": true,
-  "description": "React based interface for the Chunker electron app.",
+  "description": "React based interface for the graphical application.",
   "author": "Hive Games Limited <chunker-public@hivemc.com>",
   "license": "MIT",
   "homepage": "./",

@@ -28,22 +28,33 @@ tasks.register<NpmTask>("installDependencies") {
     args.set(listOf("install"))
 }
 
-tasks.register<NpmTask>("test") {
-    group = "verification"
-    description = "Run electron unit tests"
-    args.set(listOf("test"))
-
-    // Ensure dependencies are installed before running the tests
+val buildInterface = tasks.register<NpmTask>("buildInterface") {
+    group = "build"
+    description = "Build the user interface"
+    args.set(listOf("run", "build"))
     dependsOn("installDependencies")
 }
 
 val cliJar = providers.provider {
     project(":cli").tasks.named<AbstractArchiveTask>("shadowJar").get().archiveFile.get()
 }
-val buildNative = tasks.register<NpmTask>("buildNative") {
+val configureNative = tasks.register<Exec>("configureNative") {
+    group = "hidden"
+    workingDir(rootProject.projectDir)
+    commandLine("cmake", "-S", "native", "-B", "native/build", "-DCMAKE_BUILD_TYPE=Release")
+}
+val compileNative = tasks.register<Exec>("compileNative") {
+    group = "hidden"
+    workingDir(rootProject.projectDir)
+    commandLine("cmake", "--build", "native/build", "--config", "Release", "--parallel")
+    dependsOn(configureNative)
+}
+val buildNative = tasks.register<Exec>("buildNative") {
     group = "build"
-    description = "Build the native converter"
-    args.set(listOf("run", "build:native", "--prefix", "electron"))
+    description = "Build the native converter and the graphical application"
+    workingDir(rootProject.projectDir)
+    commandLine("cmake", "--install", "native/build", "--config", "Release", "--prefix", "native/build/package")
+    dependsOn(compileNative)
 }
 val conversionTables = rootProject.layout.projectDirectory.file("native/build/package/conversion-tables.bin")
 val buildConversionTables = tasks.register<Exec>("buildConversionTables") {
@@ -69,45 +80,10 @@ val buildConversionTables = tasks.register<Exec>("buildConversionTables") {
     }
 }
 
-tasks.register<NpmTask>("build") {
+tasks.register<Exec>("build") {
     group = "build"
-    description = "Run npm build"
-    args.set(listOf("run", "build"))
-
-    // Clean dist folder
-    doFirst {
-        delete(layout.projectDirectory.dir("electron").dir("dist"))
-    }
-
-    // Ensure dependencies are installed, the tests pass and we have a packagedChunker
-    val engine = project(":cli").tasks.named("nativeEngine");
-    dependsOn("installDependencies", "test", engine, buildConversionTables)
-
-    // Copy results
-    var buildType = "unknown";
-    if (Os.isFamily(Os.FAMILY_WINDOWS)) {
-        buildType = "windows"
-    } else if (Os.isFamily(Os.FAMILY_MAC)) {
-        buildType = "mac"
-    } else if (Os.isFamily(Os.FAMILY_UNIX)) {
-        buildType = "linux"
-    }
-    doLast {
-        copy {
-            from(layout.projectDirectory.dir("electron").dir("dist"))
-            into(rootProject.projectDir.resolve("build").resolve("libs").resolve(buildType))
-            include("chunker*", "Chunker*", "Fast-chunk*", "fast-chunk*", "*-unpacked/**")
-        }
-    }
-}
-
-tasks.register<NpmTask>("start") {
-    group = "build"
-    description =
-        "Run npm start (Note: Through gradle this will not stop properly, you will need to kill the node process)"
-    args.set(listOf("run", "start"))
-
-    // Ensure dependencies are installed and we have a chunker build
-    val cliBuild = project(":cli").tasks.named("build");
-    dependsOn("installDependencies", cliBuild, buildConversionTables)
+    description = "Build and test the graphical application, found in build/desktop-artifacts"
+    dependsOn(buildInterface, buildConversionTables, ":cli:nativeEngine")
+    workingDir(rootProject.projectDir)
+    commandLine(if (Os.isFamily(Os.FAMILY_WINDOWS)) "python" else "python3", "native/tests/package_desktop.py")
 }

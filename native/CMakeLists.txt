@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
+set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "Oldest supported macOS release")
 project(FastChunk LANGUAGES C CXX)
 
 include(FetchContent)
@@ -27,7 +28,14 @@ FetchContent_Declare(
     URL_HASH SHA256=37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3
     SOURCE_SUBDIR build/cmake
 )
-FetchContent_MakeAvailable(miniz lz4 zstd)
+FetchContent_Declare(
+    brotli
+    URL https://github.com/google/brotli/archive/refs/tags/v1.1.0.tar.gz
+    URL_HASH SHA256=e720a6ca29428b803f4ad165371771f5398faba397edf6778837a18599ea13ff
+)
+set(BROTLI_DISABLE_TESTS ON)
+set(BROTLI_BUNDLED_MODE ON)
+FetchContent_MakeAvailable(miniz lz4 zstd brotli)
 
 # Build zlib statically so the Bedrock writer is self-contained on every platform.
 set(ZLIB_BUILD_TESTING OFF)
@@ -87,15 +95,30 @@ list(SORT state_names)
 list(JOIN state_names "\n" state_names)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vanilla_block_state_names.inc" CONTENT "${state_names}\n" @ONLY)
 
-add_executable(fast-chunk-native anvil.cpp archive.cpp bedrock_database.cpp bedrock_block_states.cpp bedrock_level.cpp compression.cpp java_bedrock_terrain.cpp java_chunk.cpp java_text.cpp nbt.cpp portable_cli.cpp profile_pack.cpp schematic.cpp world_preview.cpp world_settings.cpp world_version.cpp)
-set(FAST_CHUNK_VERSION "dev" CACHE STRING "Fast-chunk CLI version")
-target_compile_definitions(fast-chunk-native PRIVATE FAST_CHUNK_VERSION="${FAST_CHUNK_VERSION}")
-target_compile_features(fast-chunk-native PRIVATE cxx_std_20)
-target_include_directories(fast-chunk-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(fast-chunk-native PRIVATE miniz lz4 leveldb ZLIB::ZLIBSTATIC libzstd_static)
-target_include_directories(fast-chunk-native PRIVATE "${zstd_SOURCE_DIR}/lib")
+set(FAST_CHUNK_VERSION "dev" CACHE STRING "Fast-chunk version")
+set(FAST_CHUNK_COMMIT "" CACHE STRING "Commit shown in the application, by default the current one")
+if(FAST_CHUNK_COMMIT STREQUAL "")
+    execute_process(COMMAND git rev-parse --short=7 HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    OUTPUT_VARIABLE FAST_CHUNK_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    set(FAST_CHUNK_COMMIT "master-${FAST_CHUNK_COMMIT}")
+endif()
+
+add_library(fast-chunk-core STATIC anvil.cpp bedrock_database.cpp bedrock_block_states.cpp bedrock_level.cpp compression.cpp desktop/bundle.cpp java_bedrock_terrain.cpp java_chunk.cpp java_text.cpp nbt.cpp portable_cli.cpp profile_pack.cpp schematic.cpp tar.cpp world_preview.cpp world_settings.cpp world_version.cpp)
+target_compile_definitions(fast-chunk-core PUBLIC FAST_CHUNK_VERSION="${FAST_CHUNK_VERSION}" FAST_CHUNK_COMMIT="${FAST_CHUNK_COMMIT}")
+target_compile_features(fast-chunk-core PUBLIC cxx_std_20)
+target_include_directories(fast-chunk-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${zstd_SOURCE_DIR}/lib")
+target_link_libraries(fast-chunk-core PUBLIC miniz PRIVATE lz4 leveldb ZLIB::ZLIBSTATIC libzstd_static brotlidec)
+
+add_executable(fast-chunk-native archive.cpp)
+target_link_libraries(fast-chunk-native PRIVATE fast-chunk-core)
 if(MINGW)
     target_link_options(fast-chunk-native PRIVATE -municode)
+endif()
+
+# The graphical application shows the interface with the web engine of the system.
+option(FAST_CHUNK_DESKTOP "Build the graphical application" ON)
+if(FAST_CHUNK_DESKTOP)
+    include(desktop/desktop.cmake)
 endif()
 
 install(TARGETS fast-chunk-native RUNTIME DESTINATION .)
@@ -104,3 +127,4 @@ install(FILES "${lz4_SOURCE_DIR}/lib/LICENSE" DESTINATION . RENAME LICENSE-lz4.t
 install(FILES "${leveldb_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-leveldb.txt)
 install(FILES "${zlib_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-zlib.txt)
 install(FILES "${zstd_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-zstd.txt)
+install(FILES "${brotli_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE-brotli.txt)

@@ -1,15 +1,18 @@
-"""Archive the graphical Fast-chunk build without depending on an installer."""
-import argparse
+"""Put the interface, the tables and the engine into the graphical application, and check the result."""
 import hashlib
 from pathlib import Path
+import platform
+import plistlib
 import shutil
 import subprocess
+import sys
 import tarfile
-import time
-import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+PACKAGE = ROOT / "native/build/package"
+STAGE = ROOT / "native/build/desktop"
+ARTIFACTS = ROOT / "build/desktop-artifacts"
 
 
 def write_checksum(path):
@@ -18,70 +21,80 @@ def write_checksum(path):
     path.with_name(path.name + ".sha256").write_text(f"{checksum}  {path.name}\n", encoding="ascii")
 
 
-def verify_window(executable):
-    """Start the Windows application and wait until its window shows the interface."""
-    query = "Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle }"
-    started = time.monotonic()
-    process = subprocess.Popen([executable])
-    try:
-        while time.monotonic() - started < 180:
-            titles = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
-            # The page sets this title, the window has another one until then.
-            if "Chunker" in titles and "Chunker..." not in titles:
-                print(f"{executable.name} opened its window after {time.monotonic() - started:.1f} s")
-                return
-            time.sleep(0.5)
-        raise RuntimeError(f"{executable.name} did not open its window. Open windows: {titles}")
-    finally:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
-        subprocess.run(["taskkill", "/F", "/IM", "Fast-chunk.exe"], capture_output=True)
+def collect_resources(directory, extension):
+    shutil.copytree(ROOT / "app/ui/build", directory / "ui", ignore=shutil.ignore_patterns("*.map"))
+    shutil.copy(PACKAGE / "conversion-tables.bin", directory)
+    shutil.copy(ROOT / f"cli/build/libs/packaged/chunker-cli/chunker-cli{extension}", directory / f"chunker-engine{extension}")
+    (directory / "licenses").mkdir()
+    shutil.copy(ROOT / "LICENSE", directory / "licenses/LICENSE-Chunker.txt")
+    for notice in PACKAGE.glob("LICENSE-*.txt"):
+        shutil.copy(notice, directory / "licenses")
+
+
+def build_macos_icon(directory):
+    icons = STAGE / "icon.iconset"
+    icons.mkdir()
+    for size in (16, 32, 128, 256):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            subprocess.run(["sips", "-z", str(size * scale), str(size * scale), ROOT / "app/ui/public/favicon.png",
+                            "--out", icons / f"icon_{size}x{size}{suffix}.png"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["iconutil", "--convert", "icns", icons, "--output", directory / "icon.icns"], check=True)
+
+
+def package_macos(name):
+    application = STAGE / "Fast-chunk.app"
+    program = application / "Contents/MacOS/Fast-chunk"
+    program.parent.mkdir(parents=True)
+    shutil.copy(PACKAGE / "desktop/Fast-chunk", program)
+    resources = application / "Contents/Resources"
+    collect_resources(resources, "")
+    build_macos_icon(resources)
+    version = subprocess.check_output([program, "--version"], text=True).split()[-1]
+    with (application / "Contents/Info.plist").open("wb") as output:
+        plistlib.dump({
+            "CFBundleExecutable": "Fast-chunk",
+            "CFBundleIconFile": "icon",
+            "CFBundleIdentifier": "app.fastchunk",
+            "CFBundleName": "Fast-chunk",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": version,
+            "LSMinimumSystemVersion": "13.3",
+            "NSHighResolutionCapable": True,
+        }, output)
+    # Without a developer account, this signature only allows the application to start on Apple Silicon.
+    subprocess.run(["codesign", "--force", "--sign", "-", resources / "chunker-engine"], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", application], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", "--deep", application], check=True)
+    archive = ARTIFACTS / f"{name}.tar.gz"
+    with tarfile.open(archive, "w:gz", compresslevel=6) as output:
+        output.add(application, arcname=application.name)
+    return archive, program
+
+
+def package_single_file(name, extension):
+    resources = STAGE / "resources"
+    resources.mkdir()
+    collect_resources(resources, extension)
+    target = ARTIFACTS / f"{name}{extension}"
+    subprocess.run([PACKAGE / f"fast-chunk-native{extension}", "bundle", PACKAGE / f"desktop/Fast-chunk{extension}", resources, target], check=True)
+    return target, target
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--platform", required=True)
-    args = parser.parse_args()
-    dist = ROOT / "app/electron/dist"
-    platform = args.platform
-    windows = platform == "windows-x64"
-    if windows:
-        stage = dist / "win-unpacked"
-        executable = stage / "Fast-chunk.exe"
-    elif platform == "linux-x64":
-        stage = dist / "linux-unpacked"
-        executable = stage / "fast-chunk"
+    for directory in (STAGE, ARTIFACTS):
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+    if sys.platform == "darwin":
+        architecture = "arm64" if platform.machine() == "arm64" else "x64"
+        artifact, program = package_macos(f"Fast-chunk-macos-{architecture}")
+    elif sys.platform == "win32":
+        artifact, program = package_single_file("Fast-chunk-windows-x64", ".exe")
     else:
-        applications = list(dist.glob("mac*/Fast-chunk.app"))
-        if len(applications) != 1:
-            raise RuntimeError(f"Expected one macOS application, found {applications}")
-        stage = applications[0].parent
-        executable = applications[0] / "Contents/MacOS/Fast-chunk"
-    if not executable.is_file():
-        raise RuntimeError(f"The graphical launcher is missing: {executable}")
-    resources = executable.parent / "resources" if not platform.startswith("macos-") else executable.parent.parent / "Resources"
-    if not (resources / "app.asar").is_file() or not (resources / "native/conversion-tables.bin").is_file():
-        raise RuntimeError(f"The graphical package is missing its UI or conversion tables: {resources}")
-
-    artifacts = ROOT / "build/desktop-artifacts"
-    artifacts.mkdir(parents=True, exist_ok=True)
-    name = f"fast-chunk-desktop-{args.version}-{platform}"
-    if windows:
-        archive = artifacts / f"{name}.zip"
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
-            for path in sorted(stage.rglob("*")):
-                if path.is_file():
-                    output.write(path, name + "/" + path.relative_to(stage).as_posix())
-    else:
-        archive = artifacts / f"{name}.tar.gz"
-        with tarfile.open(archive, "w:gz", compresslevel=6) as output:
-            output.add(stage, arcname=name)
-    write_checksum(archive)
-    if windows:
-        verify_window(executable)
-        portable = Path(shutil.copy(dist / f"Fast-chunk-{args.version}.exe", artifacts))
-        write_checksum(portable)
-        verify_window(portable)
+        artifact, program = package_single_file("Fast-chunk-linux-x64", "")
+    write_checksum(artifact)
+    print(f"{artifact.name}: {artifact.stat().st_size / 1e6:.1f} MB", flush=True)
+    subprocess.run([sys.executable, "-u", Path(__file__).with_name("desktop_test.py"), program], check=True)
 
 
 if __name__ == "__main__":

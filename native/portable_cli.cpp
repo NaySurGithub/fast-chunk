@@ -2,6 +2,7 @@
 
 #include "bedrock_database.h"
 #include "bedrock_level.h"
+#include "desktop/bundle.h"
 #include "schematic.h"
 
 #ifdef _WIN32
@@ -14,9 +15,6 @@
 #else
 #include <sys/wait.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 #define CLI_TEXT(value) value
 #endif
 
@@ -115,14 +113,6 @@ std::string settingsJson(Argument option) {
 }
 
 #ifdef _WIN32
-fs::path executableDirectory() {
-    std::wstring name(32768, L'\0');
-    const auto length = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
-    if (length == 0 || length == name.size()) throw std::runtime_error("Cannot locate the Fast-chunk installation");
-    name.resize(length);
-    return fs::path(name).parent_path();
-}
-
 std::wstring quoteArgument(std::wstring_view argument) {
     // The Windows C runtime treats backslashes before a quote as escapes.
     std::wstring quoted = L"\"";
@@ -164,19 +154,6 @@ int runCompatibilityEngine(const fs::path& executable, int argc, wchar_t** argv)
 }
 
 #else
-fs::path executableDirectory() {
-#ifdef __APPLE__
-    std::uint32_t size = 0;
-    _NSGetExecutablePath(nullptr, &size);
-    std::string path(size, '\0');
-    if (_NSGetExecutablePath(path.data(), &size) != 0) throw std::runtime_error("Cannot locate Fast-chunk");
-    path.resize(std::char_traits<char>::length(path.c_str()));
-    return fs::canonical(path).parent_path();
-#else
-    return fs::canonical("/proc/self/exe").parent_path();
-#endif
-}
-
 int runCompatibilityEngine(const fs::path& executable, int argc, char** argv) {
     auto command = executable.string();
     std::vector<char*> arguments;
@@ -271,7 +248,7 @@ int runPortableCli(int argc, fs::path::value_type** argv) {
         std::cout << "Fast-chunk " << FAST_CHUNK_VERSION << '\n';
         return 0;
     }
-    const auto directory = executableDirectory();
+    const auto directory = executablePath().parent_path();
     std::optional<TemporaryWorld> unpacked;
     fs::path::string_type unpackedArgument;
     std::vector<fs::path::value_type*> arguments(argv, argv + argc);

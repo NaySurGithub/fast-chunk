@@ -235,8 +235,7 @@ Chunker on the complete Java 1.12.2, 1.16.5, 1.19.4 and 1.20.5 worlds.
 
 ### Import a schematic
 
-For the graphical app, download the release archive with `desktop` in its
-name. Open Fast-chunk, click **Select archive or schematic**, pick the
+In the graphical application, click **Select archive or schematic**, pick the
 `.schem` or `.schematic` file, then choose a Java or Bedrock output version.
 
 Pass a `.schem` or `.schematic` file to `--inputDirectory` (or `-i`).
@@ -353,8 +352,8 @@ bundled compatibility engine handles
 other directions, version pairs and settings, with the repository's memory and
 conversion improvements.
 
-The [release workflow](.github/workflows/release.yml) packages the CLI
-without Electron and verifies conversions with both engines on
+The [release workflow](.github/workflows/release.yml) packages the
+application and the CLI, and verifies conversions with both engines on
 each target. The [CI workflow](.github/workflows/ci.yml) compares native
 output with the pinned Chunker 1.22.1 JAR.
 
@@ -367,18 +366,28 @@ Archives up to 1.3.0 held a separate set of tables for every pair, which used
 generated tables, then compares every pair with its source.
 Table generation reuses one JVM per Java source version at build time.
 
-### Desktop development
+### Graphical application
 
-To build and open the desktop app from the repository root, install CMake 3.24+,
-a C++20 compiler and Python 3 alongside the upstream requirements below. Set `JAVA_HOME`
-to a JDK, and ensure its `java` executable is on your `PATH` for development runs.
+The application is written in C++ and shows the React interface with the web engine
+of the system: WebView2 on Windows, WebKit on macOS and WebKitGTK 4.1 on Linux. One
+program is both the window and the converter. On Windows and Linux, the interface,
+the conversion tables and the compiled engine are part of the same file.
+
+A newer release is downloaded in the background, checked against its SHA-256
+checksum and installed when the application closes. If the application's folder is
+read-only, it stays at its version.
+
+To build it, install CMake 3.24+, a C++20 compiler, Python 3 and GraalVM 25 alongside
+the upstream requirements below, and `libwebkit2gtk-4.1-dev` on Debian or Ubuntu. Set
+`JAVA_HOME` to a JDK and `GRAALVM_HOME` to GraalVM, then run:
 
 ```sh
-./gradlew :app:buildConversionTables
-cd app
-npm ci
-npm start
+./gradlew :app:build
 ```
+
+The result is in `build/desktop-artifacts`. The build also runs
+`native/tests/desktop_test.py`, which drives the application through the messages of
+its interface. `native/tests/window_test.py` uses the real window on Windows and Linux.
 
 The desktop session uses the C++ converter for available versions when it can
 apply the selected settings. Both engines use the existing progress, cancellation
@@ -411,11 +420,6 @@ previews with Chunker 1.22.1 in every direction.
 Set `GRAALVM_HOME` to a GraalVM 25 installation and run `./gradlew :cli:nativeEngine`
 to build it. Classes used through reflection are listed in `cli/src/native-image`,
 and `engine_parity.py --trace` updates that list.
-
-For a local app bundle, build the engine and conversion tables with
-`./gradlew :cli:nativeEngine :app:buildConversionTables` from the repository root, then run `npm run build --prefix ui` and
-`npm run package --prefix electron` from `app`. The macOS development bundle
-can be ad hoc signed locally with `codesign --force --deep --sign - <app path>`.
 
 The upstream CLI usage and list of supported formats follow.
 
@@ -467,7 +471,7 @@ You can find pre-built copies of Chunker in the [releases section](https://githu
 Otherwise, see the building section on how to build Chunker yourself.
 
 Download the appropriate version of the application depending on your operating system and then you will be able to run
-the electron based frontend for Chunker.
+the graphical application.
 
 Chunker defaults to a maximum of 75% of available memory, you can customise this by specifying the amount when launching
 Chunker e.g. `Chunker.exe -Xmx8G` for 8 gigabytes.
@@ -523,14 +527,14 @@ Building
 - Java 17 or higher
 - Gradle (Optional)
 
-**Note:** Chunker is split into `app` and `cli`, the app provides an electron frontend for the application and the cli
+**Note:** Chunker is split into `app` and `cli`, the app provides the interface of the graphical application and the cli
 is a pure java application which can be used for conversion / integrating conversion.
 
 **Steps**
 
 1. Clone this repository via `git clone git://github.com/HiveGamesOSS/Chunker.git`.
 2. Build the project via `./gradlew build`.
-3. Obtain the binary from `build/libs/` (either as a CLI jar, native CLI executable or with the electron frontend).
+3. Obtain the CLI jar from `build/libs/` and the graphical application from `build/desktop-artifacts/`.
 
 Chunker also uses its own fork of a Java LevelDB implementation, https://github.com/HiveGamesOSS/leveldb-mcpe-java/.
 

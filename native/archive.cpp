@@ -5,9 +5,14 @@
 #include "java_text.h"
 #include "world_preview.h"
 #include "world_version.h"
+#include "desktop/bundle.h"
+#ifdef FAST_CHUNK_DESKTOP
+#include "desktop/desktop.h"
+#endif
 #include "portable_cli.h"
 #include "profile_pack.h"
 #include "schematic.h"
+#include "tar.h"
 
 #include <miniz.h>
 
@@ -263,6 +268,9 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
     try {
+#ifdef FAST_CHUNK_DESKTOP
+        if (fast_chunk::isDesktopLaunch(argc, argv)) return fast_chunk::runDesktop(argc, argv);
+#endif
         if (argc == 1 || fs::path(argv[1]).native().starts_with(fs::path("-").native()) ||
             fs::path(argv[1]) == "messenger") {
             return fast_chunk::runPortableCli(argc, argv);
@@ -273,6 +281,10 @@ int main(int argc, char** argv) {
         if ((argc == 4 || (argc == 5 && fs::path(argv[4]) == "fast")) && fs::path(argv[1]) == "pack-profiles") {
             fast_chunk::packProfiles(argv[2], argv[3], argc == 5);
             fast_chunk::verifyProfiles(argv[2], argv[3]);
+            return 0;
+        }
+        if (argc == 5 && fs::path(argv[1]) == "bundle") {
+            fast_chunk::writeBundle(argv[2], argv[3], argv[4]);
             return 0;
         }
         if (argc == 4 && fs::path(argv[1]) == "preview") {
@@ -325,12 +337,19 @@ int main(int argc, char** argv) {
             if (command == "extract") {
                 return extractWorld(argv[2], argv[3]);
             }
+            if (command == "import") {
+                switch (fast_chunk::detectArchive(argv[2])) {
+                    case fast_chunk::ArchiveKind::zip: return extractWorld(argv[2], argv[3]);
+                    case fast_chunk::ArchiveKind::tar: return fast_chunk::extractTarWorld(argv[2], argv[3], std::cout) ? 0 : 2;
+                    case fast_chunk::ArchiveKind::unknown: throw std::runtime_error("Provided file is not a supported archive.");
+                }
+            }
             if (command == "pack") {
                 packWorld(argv[2], argv[3]);
                 return 0;
             }
         }
-        std::cerr << "Usage: fast-chunk-native <extract|pack> <input> <output> or detect <level.dat>\n"
+        std::cerr << "Usage: fast-chunk-native <extract|import|pack> <input> <output> or detect <level.dat>\n"
                      "       fast-chunk-native pack-profiles <generated tables> <output> [fast]\n"
                      "       fast-chunk-native <preview|settings> <Java world> <output>\n"
                      "       fast-chunk-native schematic <file.schem|file.schematic> <Java world>\n"

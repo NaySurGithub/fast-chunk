@@ -47,7 +47,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REUSE_RUN: ${{ inputs.reuse_run }}
         run: |
-          version=0.0.0-snapshot
+          version=0.0.0
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             version=${GITHUB_REF_NAME#v}
@@ -91,17 +91,13 @@ jobs:
               gh release download "$previous" --pattern "$bundle" --pattern "$bundle.sha256"
               sha256sum --check -- "$bundle.sha256"
             )
-            if git diff --quiet "$previous" "$GITHUB_SHA" -- native/profile_pack.cpp; then
-              tar -xzf "$RUNNER_TEMP/$bundle" -C native/build/package --strip-components=1 "$base/conversion-tables.bin"
-            elif tar -xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP" --strip-components=1 "$base/profiles" 2>/dev/null; then
-              # Releases up to 1.3.0 hold one directory for each pair of versions.
-              cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
-              cmake --build native/build --parallel
-              native/build/fast-chunk-native pack-profiles "$RUNNER_TEMP/profiles" "$tables"
-            fi
+            tar -xzf "$RUNNER_TEMP/$bundle" -C native/build/package --strip-components=1 "$base/conversion-tables.bin"
+            # The first bytes name the layout of the file.
+            magic=$(sed -n 's/^constexpr std::string_view packMagic = "\(.*\)";$/\1/p' native/profile_pack.cpp)
+            if [[ -z "$magic" || "$(head -c "${#magic}" "$tables")" != "$magic" ]]; then rm "$tables"; fi
           fi
           if [[ ! -s "$tables" ]]; then
-            cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+            cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DFAST_CHUNK_DESKTOP=OFF
             cmake --build native/build --parallel
             reference="$RUNNER_TEMP/chunker-cli-1.22.1.jar"
             python native/tests/fetch_reference.py "$reference"
@@ -140,7 +136,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build the native converter
+      - name: Install the web engine and the tools for its tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev xvfb openbox xdotool imagemagick
+
+      - name: Build the native programs
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -185,23 +187,33 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Build and verify the graphical package
+      - name: Build and test the graphical application
         shell: bash
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           npm ci --prefix app
-          npm run build --prefix app/ui
-          (
-            cd app/electron
-            node --test
-            npm pkg set "version=$VERSION"
-            node src/hook/pre-build.js
-            targets=--dir
-            if [[ "$RUNNER_OS" == Windows ]]; then targets="--win dir portable"; fi
-            npm exec -- electron-builder $targets --publish never
-          )
-          python -u native/tests/package_desktop.py --version "$VERSION" --platform "$PACKAGE_PLATFORM"
+          npm run build --prefix app
+          python -u native/tests/package_desktop.py
+
+      - name: Use the application through its window
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install websocket-client==1.8.0
+          python -u native/tests/window_test.py build/desktop-artifacts/Fast-chunk-windows-x64.exe --screenshots build/screenshots
+
+      - name: Use the application through its window
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1400x900x24" bash -c \
+            'openbox & python -u native/tests/window_test.py build/desktop-artifacts/Fast-chunk-linux-x64 --screenshots build/screenshots'
+
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os != 'macOS'
+        with:
+          name: screenshots-${{ matrix.platform }}
+          path: build/screenshots
+          retention-days: 7
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
         with:
@@ -231,79 +243,52 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        if: needs.package.result == 'success'
-        with:
-          pattern: fast-chunk-*
-          merge-multiple: true
-          path: artifacts
-
-      - uses: actions/download-artifact@v8
-        if: inputs.reuse_run != ''
-        with:
-          pattern: fast-chunk-*
-          merge-multiple: true
-          path: artifacts
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.reuse_run }}
-
-      - name: Verify archives and publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.profiles.outputs.version }}
-        run: |
-          for name in windows-x64.zip linux-x64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz; do
-            test -s "artifacts/fast-chunk-$VERSION-$name"
-            test -s "artifacts/fast-chunk-$VERSION-$name.sha256"
-          done
-          (cd artifacts && sha256sum --check -- *.sha256)
-          printf '%s\n' \
-            'Portable command-line builds for Windows x64, Linux x64, and macOS on Intel and Apple Silicon.' \
-            '' \
-            'Import Sponge .schem files (formats 2 and 3) and MCEdit .schematic files as playable Java or Bedrock worlds with -i.' \
-            'Each archive includes the native Java-to-Bedrock conversion tables and the compiled Chunker engine for all other conversions. No Java installation is needed.' \
-            'On Windows, Fast-chunk-'"$VERSION"'.exe is the graphical application in one file. The desktop archive holds the same application and starts faster.' \
-            'Archives labeled desktop contain the graphical application. Choose Select archive or schematic to import a .schem or .schematic file.' \
-            'The command-line archives launch with fast-chunk (fast-chunk.exe on Windows).' > release-notes.md
-          gh release create "$GITHUB_REF_NAME" artifacts/* \
-            --verify-tag --title "Fast-chunk $VERSION" --notes-file release-notes.md
-
-  publish-desktop:
-    needs: [profiles, package, publish]
-    if: >-
-      ${{ always() && needs.publish.result == 'success' &&
-          (needs.package.result == 'success' || needs.package.result == 'skipped') }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
       actions: read
     steps:
       - uses: actions/download-artifact@v8
         if: needs.package.result == 'success'
         with:
-          pattern: desktop-*
+          pattern: '{fast-chunk,desktop}-*'
           merge-multiple: true
           path: artifacts
+
       - uses: actions/download-artifact@v8
         if: inputs.reuse_run != ''
         with:
-          pattern: desktop-*
+          pattern: '{fast-chunk,desktop}-*'
           merge-multiple: true
           path: artifacts
           github-token: ${{ github.token }}
           run-id: ${{ inputs.reuse_run }}
-      - name: Verify and upload the graphical packages
+
+      - name: Verify the files and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.profiles.outputs.version }}
         run: |
-          for name in windows-x64.zip linux-x64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz; do
-            test -s "artifacts/fast-chunk-desktop-$VERSION-$name"
-            test -s "artifacts/fast-chunk-desktop-$VERSION-$name.sha256"
+          # Installed applications look for the names without a version.
+          for name in "fast-chunk-$VERSION"-{windows-x64.zip,linux-x64.tar.gz,macos-arm64.tar.gz,macos-x64.tar.gz} \
+              Fast-chunk-{windows-x64.exe,linux-x64,macos-arm64.tar.gz,macos-x64.tar.gz}; do
+            test -s "artifacts/$name"
+            test -s "artifacts/$name.sha256"
           done
-          test -s "artifacts/Fast-chunk-$VERSION.exe"
           (cd artifacts && sha256sum --check -- *.sha256)
-          gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+          base="https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME"
+          cat > release-notes.md <<NOTES
+          ### Application
+
+          - [Windows]($base/Fast-chunk-windows-x64.exe)
+          - [macOS, Apple Silicon]($base/Fast-chunk-macos-arm64.tar.gz)
+          - [macOS, Intel]($base/Fast-chunk-macos-x64.tar.gz)
+          - [Linux]($base/Fast-chunk-linux-x64), which needs WebKitGTK 4.1
+
+          The application is one file, and updates itself when it closes. Choose Select archive or schematic to import a .schem or .schematic file.
+
+          ### Command line
+
+          The archives which start with fast-chunk-$VERSION hold the command-line converter for the same systems. Launch it with fast-chunk (fast-chunk.exe on Windows).
+          No Java installation is needed.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --verify-tag --title "Fast-chunk $VERSION" --notes-file release-notes.md
