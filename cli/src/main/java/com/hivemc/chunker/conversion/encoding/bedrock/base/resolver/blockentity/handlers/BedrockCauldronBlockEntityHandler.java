@@ -7,7 +7,7 @@ import com.hivemc.chunker.conversion.intermediate.column.chunk.itemstack.potion.
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
 import org.jetbrains.annotations.NotNull;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 
 /**
  * Handler for Cauldrons (Bedrock only data).

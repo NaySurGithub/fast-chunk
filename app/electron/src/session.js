@@ -123,12 +123,9 @@ export class Session {
                 }
             });
         } else {
-            this._process = spawn(executable, ["messenger"], {
-                env: {
-                    ...process.env,
-                    _JAVA_OPTIONS: javaOptions
-                }
-            });
+            // The compiled engine takes its memory settings and properties as arguments
+            const options = javaOptions.split(/\s+/).filter(option => /^-(Xm[nsx]\d|D)/.test(option));
+            this._process = spawn(executable, [...options, "messenger"], {windowsHide: true});
         }
 
         const lines = createInterface({input: this._process.stdout});

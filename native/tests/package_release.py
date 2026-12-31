@@ -21,7 +21,7 @@ def verify_package(launcher, version):
     if output != f"Fast-chunk {version}":
         raise RuntimeError(f"Unexpected launcher version: {output}")
 
-    # The compatibility smoke test must use the runtime shipped with the archive.
+    # The archive has to work without any Java installation.
     environment = os.environ.copy()
     environment.pop("JAVA_HOME", None)
     if os.name == "nt":
@@ -29,7 +29,7 @@ def verify_package(launcher, version):
         environment["PATH"] = os.pathsep.join(map(str, (system / "System32", system)))
     else:
         environment["PATH"] = ""
-    with tempfile.TemporaryDirectory(prefix="Fast-chunk release ") as scratch:
+    with tempfile.TemporaryDirectory(prefix="Fast-chunk é世 release ") as scratch:
         work = Path(scratch)
         fixtures = ROOT / "cli/src/test/resources/integration/worlds"
         for fixture, target in (("JAVA_1_12_2", "BEDROCK_1_20_80"), ("BEDROCK_R12", "JAVA_1_19_4")):
@@ -45,7 +45,7 @@ def verify_package(launcher, version):
                         r"^Conversion complete! Took \d+ms$", result.stdout, re.MULTILINE):
                     raise RuntimeError("The launcher did not create a Bedrock world through the native converter.")
             elif not (destination / "level.dat").is_file():
-                raise RuntimeError("The bundled runtime did not create a Java world.")
+                raise RuntimeError("The compiled engine did not create a Java world.")
 
     verify_schematics([launcher], environment=environment)
     verify_schematic_messenger([launcher], environment=environment)
@@ -60,8 +60,7 @@ def main():
     windows = args.platform == "windows-x64"
     extension = ".exe" if windows else ""
     launcher = (stage / f"fast-chunk-native{extension}").rename(stage / f"fast-chunk{extension}")
-    engine = "chunker-cli.app" if args.platform.startswith("macos-") else "chunker-cli"
-    shutil.copytree(ROOT / "cli/build/libs/packaged" / engine, stage / engine, symlinks=True)
+    shutil.copytree(ROOT / "cli/build/libs/packaged/chunker-cli", stage / "chunker-cli")
     shutil.copyfile(ROOT / "README.md", stage / "README.md")
     shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE-Chunker.txt")
     if not (stage / "conversion-tables.bin").is_file():

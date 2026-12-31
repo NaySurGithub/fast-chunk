@@ -4,7 +4,7 @@ package com.hivemc.chunker.conversion.intermediate.column.chunk.itemstack;
 import com.google.gson.JsonElement;
 import org.jetbrains.annotations.Nullable;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.List;
 
 /**

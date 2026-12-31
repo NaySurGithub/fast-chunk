@@ -45,16 +45,30 @@ jobs:
           cmake --build native/build --config Release --parallel
           cmake --install native/build --config Release --prefix native/build/package
 
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          distribution: graalvm-community
+          java-version: '25.0.1'
+          set-java-home: 'false'
+          github-token: ${{ github.token }}
+
+      - name: Compile the engine to a program without a Java runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\gradlew.bat :cli:nativeEngine -x :cli:test --console=plain
+
+      - name: Compile the engine to a program without a Java runtime
+        if: runner.os != 'Windows'
+        run: ./gradlew :cli:nativeEngine -x :cli:test --console=plain
+
       - name: Test schematic imports
-        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          jar=$(find "$PWD/cli/build/libs" -maxdepth 1 -name 'chunker-cli-*.jar' ! -name '*-unshaded.jar' -print -quit)
-          launcher="$RUNNER_TEMP/launcher"
-          mkdir -p "$launcher/chunker-cli/bin"
-          cp native/build/package/fast-chunk-native "$launcher/fast-chunk"
-          printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$jar" > "$launcher/chunker-cli/bin/chunker-cli"
-          chmod +x "$launcher/chunker-cli/bin/chunker-cli"
-          python -u native/tests/schematic_test.py "$launcher/fast-chunk"
+          if [[ "$RUNNER_OS" == Windows ]]; then extension=.exe; fi
+          mkdir launcher
+          cp "native/build/package/fast-chunk-native$extension" "launcher/fast-chunk$extension"
+          cp -r cli/build/libs/packaged/chunker-cli launcher/
+          python -u native/tests/schematic_test.py "$PWD/launcher/fast-chunk$extension"
 
       - name: Compare native world conversion with Chunker 1.22.1
         shell: bash
@@ -68,3 +82,6 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then native="$native.exe"; fi
           python -u native/tests/world_parity.py "$native" "$reference"
           python -u native/tests/preview_parity.py "$native" "$reference"
+          engine="cli/build/libs/packaged/chunker-cli/chunker-cli"
+          if [[ "$RUNNER_OS" == Windows ]]; then engine="$engine.exe"; fi
+          python -u native/tests/engine_parity.py "$engine" "$reference"

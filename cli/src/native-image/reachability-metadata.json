@@ -1,0 +1,428 @@
+{
+  "reflection": [
+    {
+      "type": "com.github.benmanes.caffeine.cache.CacheLoader"
+    },
+    {
+      "type": "com.google.common.util.concurrent.AbstractFutureState",
+      "fields": [
+        {
+          "name": "listenersField"
+        },
+        {
+          "name": "valueField"
+        },
+        {
+          "name": "waitersField"
+        }
+      ]
+    },
+    {
+      "type": "com.google.common.util.concurrent.AbstractFutureState$Waiter",
+      "fields": [
+        {
+          "name": "next"
+        },
+        {
+          "name": "thread"
+        }
+      ]
+    },
+    {
+      "type": "com.google.gson.internal.bind.JavaTimeTypeAdapters",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.hivemc.chunker.cli.CLI",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.EncodingTypeValidator",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.JsonObjectOrFile$Converter",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.VersionProvider",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.BasicMessage",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.BasicMessage$BasicMessageType",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.BasicMessageTypeAdapter",
+      "unsafeAllocated": true,
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.DimensionPruningList",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.InvokesWorldConverterRequest",
+      "unsafeAllocated": true,
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.request.BiomesRequest",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.request.ConvertRequest",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.request.DetectVersionRequest",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.request.KillRequest",
+      "unsafeAllocated": true,
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.request.PreviewRequest",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.request.SettingsRequest",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.response.ErrorResponse",
+      "unsafeAllocated": true,
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.response.OutputResponse",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.response.ProgressResponse",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.cli.messenger.messaging.response.ProgressStateResponse",
+      "unsafeAllocated": true,
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true
+    },
+    {
+      "type": "com.hivemc.chunker.conversion.intermediate.column.biome.ChunkerBiome$ChunkerVanillaBiome",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.conversion.intermediate.level.ChunkerGeneratorType",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.conversion.intermediate.level.ChunkerLevelSettings",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.conversion.intermediate.level.map.ChunkerMap",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.conversion.intermediate.world.Dimension",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.mapping.DimensionMapping",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.mapping.DimensionMappingList",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.pruning.PruningConfig",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "com.hivemc.chunker.pruning.PruningRegion",
+      "allDeclaredFields": true,
+      "allDeclaredConstructors": true,
+      "unsafeAllocated": true
+    },
+    {
+      "type": "it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap"
+    },
+    {
+      "type": "java.lang.Boolean",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "getBoolean",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Class",
+      "methods": [
+        {
+          "name": "getRecordComponents",
+          "parameterTypes": []
+        },
+        {
+          "name": "isRecord",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Object"
+    },
+    {
+      "type": "java.lang.Record"
+    },
+    {
+      "type": "java.lang.System",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "load",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.invoke.VarHandle"
+    },
+    {
+      "type": "java.lang.reflect.RecordComponent",
+      "methods": [
+        {
+          "name": "getName",
+          "parameterTypes": []
+        },
+        {
+          "name": "getType",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.nio.file.Path"
+    },
+    {
+      "type": "java.nio.file.Paths"
+    },
+    {
+      "type": "java.time.Duration"
+    },
+    {
+      "type": "java.time.Instant"
+    },
+    {
+      "type": "java.time.LocalDate"
+    },
+    {
+      "type": "java.time.LocalDateTime"
+    },
+    {
+      "type": "java.time.LocalTime"
+    },
+    {
+      "type": "java.time.MonthDay"
+    },
+    {
+      "type": "java.time.OffsetDateTime"
+    },
+    {
+      "type": "java.time.OffsetTime"
+    },
+    {
+      "type": "java.time.Period"
+    },
+    {
+      "type": "java.time.Year"
+    },
+    {
+      "type": "java.time.YearMonth"
+    },
+    {
+      "type": "java.time.ZoneId"
+    },
+    {
+      "type": "java.time.ZoneOffset"
+    },
+    {
+      "type": "java.time.ZonedDateTime"
+    },
+    {
+      "type": "java.util.ArrayList"
+    },
+    {
+      "type": "java.util.LinkedHashMap"
+    },
+    {
+      "type": "net.jpountz.xxhash.StreamingXXHash32JavaSafe$Factory",
+      "fields": [
+        {
+          "name": "INSTANCE"
+        }
+      ]
+    },
+    {
+      "type": "net.jpountz.xxhash.StreamingXXHash64JavaSafe$Factory",
+      "fields": [
+        {
+          "name": "INSTANCE"
+        }
+      ]
+    },
+    {
+      "type": "net.jpountz.xxhash.XXHash32JavaSafe",
+      "fields": [
+        {
+          "name": "INSTANCE"
+        }
+      ]
+    },
+    {
+      "type": "net.jpountz.xxhash.XXHash64JavaSafe",
+      "fields": [
+        {
+          "name": "INSTANCE"
+        }
+      ]
+    },
+    {
+      "type": "picocli.CommandLine$AutoHelpMixin",
+      "fields": [
+        {
+          "name": "helpRequested"
+        },
+        {
+          "name": "versionRequested"
+        }
+      ]
+    },
+    {
+      "type": "sun.misc.Unsafe",
+      "fields": [
+        {
+          "name": "theUnsafe"
+        }
+      ],
+      "methods": [
+        {
+          "name": "allocateInstance",
+          "parameterTypes": [
+            "java.lang.Class"
+          ]
+        },
+        {
+          "name": "invokeCleaner",
+          "parameterTypes": [
+            "java.nio.ByteBuffer"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.NativePRNG",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.security.SecureRandomParameters"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.SHA",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "com.hivemc.chunker.resolver.Resolver$1",
+          "interfaces": [
+            "com.github.benmanes.caffeine.cache.CacheLoader"
+          ]
+        }
+      }
+    }
+  ],
+  "resources": [
+    {
+      "glob": "java/default_font_width_codepoints.json"
+    },
+    {
+      "glob": "org/iq80/leveldb/impl/version.txt"
+    }
+  ]
+}

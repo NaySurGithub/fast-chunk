@@ -276,8 +276,8 @@ Download the ZIP for Windows x64 or the tar.gz archive for Linux x64 and
 macOS (Apple Silicon or Intel) from the
 [Fast-chunk releases](https://github.com/NaySurGithub/fast-chunk/releases).
 Extract the archive and run `fast-chunk.exe` on Windows or `./fast-chunk`
-on Linux and macOS with the usual Chunker arguments. The compatibility
-engine ships with its own Java runtime.
+on Linux and macOS with the usual Chunker arguments. No Java
+installation is needed.
 
 ```powershell
 .\fast-chunk.exe -i "C:\Worlds\Java" -f BEDROCK_1_20_80 -o "C:\Worlds\Bedrock"
@@ -354,7 +354,7 @@ other directions, version pairs and settings, with the repository's memory and
 conversion improvements.
 
 The [release workflow](.github/workflows/release.yml) packages the CLI
-without Electron and verifies native and bundled-runtime conversions on
+without Electron and verifies conversions with both engines on
 each target. The [CI workflow](.github/workflows/ci.yml) compares native
 output with the pinned Chunker 1.22.1 JAR.
 
@@ -388,14 +388,32 @@ dimensions, biome remapping, pruning, and supported world settings use the same
 path from the desktop settings.
 
 The world settings and the map preview of Java worlds and schematics also come
-from the C++ converter, so converting them to Bedrock does not start Java unless
-the converter meets something it does not support. `native/tests/preview_parity.py`
+from the C++ converter. `native/tests/preview_parity.py`
 compares both with Chunker, down to every pixel, for each Java release since 1.18,
 the older integration worlds and numeric worlds from 1.8.8 and 1.12.2.
 Bedrock worlds still use the compatibility engine for these steps.
 
-For a local app bundle, build the CLI and conversion tables with
-`./gradlew :cli:jpackage :app:buildConversionTables` from the repository root, then run `npm run build --prefix ui` and
+### Compiled engine
+
+Bedrock input, conversions between Java versions and anything else which the C++
+converter does not cover use Chunker's own code. GraalVM Native Image compiles it
+ahead of time to one program of about 45 MB, so no Java runtime is bundled.
+`native/tests/engine_parity.py` compares its worlds, warnings, settings and
+previews with Chunker 1.22.1 in every direction.
+
+| Conversion | Chunker 1.22.1 on Java 17 | Compiled engine |
+| --- | ---: | ---: |
+| Bedrock 1.20.80 to Java 1.20.5 | 1.64 s · 376 MiB RSS | 0.64 s · 196 MiB RSS |
+| Bedrock 1.12 to Java 1.12.2 | 0.99 s · 283 MiB RSS | 0.33 s · 125 MiB RSS |
+| Java 1.19.4 to Java 26.4 | 1.19 s · 284 MiB RSS | 0.43 s · 129 MiB RSS |
+| Bedrock 1.18.30 to Bedrock 1.26.70 | 0.78 s · 308 MiB RSS | 0.33 s · 154 MiB RSS |
+
+Set `GRAALVM_HOME` to a GraalVM 25 installation and run `./gradlew :cli:nativeEngine`
+to build it. Classes used through reflection are listed in `cli/src/native-image`,
+and `engine_parity.py --trace` updates that list.
+
+For a local app bundle, build the engine and conversion tables with
+`./gradlew :cli:nativeEngine :app:buildConversionTables` from the repository root, then run `npm run build --prefix ui` and
 `npm run package --prefix electron` from `app`. The macOS development bundle
 can be ad hoc signed locally with `codesign --force --deep --sign - <app path>`.
 
@@ -454,7 +472,7 @@ the electron based frontend for Chunker.
 Chunker defaults to a maximum of 75% of available memory, you can customise this by specifying the amount when launching
 Chunker e.g. `Chunker.exe -Xmx8G` for 8 gigabytes.
 
-Chunker forwards `-Xmx` and `-Xms` to the backing JVM, if you wish to supply other options use `--java-options="..."`.
+Fast-chunk forwards `-Xmx` and `-Xms` to its engine, and `-D` properties from `--java-options="..."`. Other JVM options no longer apply.
 
 CLI Usage
 --------

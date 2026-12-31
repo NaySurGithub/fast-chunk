@@ -313,10 +313,8 @@ int runPortableCli(int argc, fs::path::value_type** argv) {
     }
 #ifdef _WIN32
     const auto executable = directory / "chunker-cli/chunker-cli.exe";
-#elif defined(__APPLE__)
-    const auto executable = directory / "chunker-cli.app/Contents/MacOS/chunker-cli";
 #else
-    const auto executable = directory / "chunker-cli/bin/chunker-cli";
+    const auto executable = directory / "chunker-cli/chunker-cli";
 #endif
     return runCompatibilityEngine(executable, argc, argv);
 }

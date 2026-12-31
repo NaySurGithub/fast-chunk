@@ -4,7 +4,7 @@ import com.hivemc.chunker.conversion.intermediate.column.chunk.itemstack.potion.
 import com.hivemc.chunker.conversion.intermediate.column.chunk.itemstack.potion.ChunkerPotionType;
 import org.jetbrains.annotations.Nullable;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.Objects;
 
 /**

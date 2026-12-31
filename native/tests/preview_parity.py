@@ -32,17 +32,17 @@ class Backend:
         self.process.stdin.close()
         self.process.wait(timeout=30)
 
-    def request(self, kind, world, output):
+    def request(self, kind, world, output, **options):
         output.mkdir(parents=True)
         request_id = str(uuid4())
         self.process.stdin.write(json.dumps({"type": kind, "requestId": request_id, "anonymousId": self.session,
-                                             "inputPath": str(world), "outputPath": str(output)}) + "\n")
+                                             "inputPath": str(world), "outputPath": str(output), **options}) + "\n")
         self.process.stdin.flush()
         for line in self.process.stdout:
             message = json.loads(line)
             if message.get("requestId") == request_id and message["type"] in ("response", "error"):
                 assert message["type"] == "response", message
-                return
+                return message
         raise RuntimeError("Chunker stopped before it answered")
 
 

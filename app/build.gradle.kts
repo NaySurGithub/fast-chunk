@@ -80,8 +80,8 @@ tasks.register<NpmTask>("build") {
     }
 
     // Ensure dependencies are installed, the tests pass and we have a packagedChunker
-    val jpackage = project(":cli").tasks.named("jpackage");
-    dependsOn("installDependencies", "test", jpackage, buildConversionTables)
+    val engine = project(":cli").tasks.named("nativeEngine");
+    dependsOn("installDependencies", "test", engine, buildConversionTables)
 
     // Copy results
     var buildType = "unknown";

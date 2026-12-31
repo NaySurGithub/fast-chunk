@@ -13,10 +13,9 @@ import com.hivemc.chunker.conversion.intermediate.level.ChunkerLevel;
 import com.hivemc.chunker.conversion.intermediate.level.map.ChunkerMap;
 import com.hivemc.chunker.scheduling.task.Task;
 import com.hivemc.chunker.scheduling.task.TaskWeight;
+import com.hivemc.chunker.util.PngWriter;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.*;
@@ -113,25 +112,19 @@ public class SettingsLevelWriter implements LevelWriter {
      * @throws Exception if an error happened during writing.
      */
     protected void writeMap(ChunkerMap map) throws Exception {
-        BufferedImage image = new BufferedImage(map.getWidth(), map.getHeight(), BufferedImage.TYPE_INT_ARGB);
         byte[] bytes = map.getBytes();
         if (bytes == null) return; // Don't write empty maps
 
-        // Loop through each pixel
-        int index = 0;
-        for (int y = 0; y < map.getHeight(); y++) {
-            for (int x = 0; x < map.getWidth(); x++) {
-                // Convert from RGBA to ARGB
-                image.setRGB(x, y,
-                        ((bytes[index + 3] & 0xFF) << 24) |
-                                ((bytes[index] & 0xFF) << 16) |
-                                ((bytes[index + 1] & 0xFF) << 8) |
-                                ((bytes[index + 2] & 0xFF))
-                );
-                index += 4;
-            }
+        // Convert each pixel from RGBA to ARGB
+        int[] argb = new int[map.getWidth() * map.getHeight()];
+        for (int pixel = 0, index = 0; pixel < argb.length; pixel++, index += 4) {
+            argb[pixel] = ((bytes[index + 3] & 0xFF) << 24) |
+                    ((bytes[index] & 0xFF) << 16) |
+                    ((bytes[index + 1] & 0xFF) << 8) |
+                    ((bytes[index + 2] & 0xFF));
         }
+
         // Write file
-        ImageIO.write(image, "png", new File(outputFolder, map.getId() + ".png"));
+        PngWriter.write(new File(outputFolder, map.getId() + ".png"), map.getWidth(), map.getHeight(), argb);
     }
 }

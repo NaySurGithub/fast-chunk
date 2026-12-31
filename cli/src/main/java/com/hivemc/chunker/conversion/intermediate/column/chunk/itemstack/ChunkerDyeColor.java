@@ -2,7 +2,7 @@ package com.hivemc.chunker.conversion.intermediate.column.chunk.itemstack;
 
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.Map;
 import java.util.Optional;
 

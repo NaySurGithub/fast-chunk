@@ -1,6 +1,6 @@
 package com.hivemc.chunker.conversion.intermediate.column.chunk.itemstack.firework;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.List;
 import java.util.Objects;
 

@@ -4,11 +4,9 @@ import com.hivemc.chunker.conversion.intermediate.world.Dimension;
 import com.hivemc.chunker.nbt.tags.collection.CompoundTag;
 import org.jetbrains.annotations.Nullable;
 
-import javax.imageio.ImageIO;
-import java.awt.*;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.util.Comparator;
 
 /**
@@ -293,38 +291,16 @@ public class ChunkerMap {
     public void loadImage(File file) throws IOException {
         if (!file.exists()) throw new IllegalArgumentException("Could not find map file " + file.getName());
 
-        // Read the image
-        BufferedImage inputImage = ImageIO.read(file);
-
-        // Check if it needs resizing
-        if (inputImage.getWidth() != width || inputImage.getHeight() != height) {
-            BufferedImage outputImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-
-            // Draw the image to resize
-            Graphics2D g2d = outputImage.createGraphics();
-            g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g2d.drawImage(inputImage, 0, 0, width, height, null);
-            g2d.dispose();
-
-            // Replace the input with the resized one
-            inputImage = outputImage;
+        // The loader needs the desktop libraries of the JDK, which the compiled engine leaves out. The desktop app
+        // and the CLI never replace map images, so it is only looked up for programs which use Chunker as a library.
+        try {
+            bytes = (byte[]) Class.forName(getClass().getPackageName() + ".MapImageLoader")
+                    .getDeclaredMethod("load", File.class, int.class, int.class).invoke(null, file, width, height);
+        } catch (InvocationTargetException e) {
+            throw new IOException("Could not read map image " + file.getName(), e.getCause());
+        } catch (ReflectiveOperationException e) {
+            throw new IOException("This build cannot read map images", e);
         }
-
-        // Convert the image to RGBA
-        byte[] rgba = new byte[width * height * 4];
-        int index = 0;
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                int color = inputImage.getRGB(x, y);
-                rgba[index] = (byte) ((color >> 16) & 0xFF);
-                rgba[index + 1] = (byte) ((color >> 8) & 0xFF);
-                rgba[index + 2] = (byte) (color & 0xFF);
-                rgba[index + 3] = ((color >> 24) & 0xFF) > 128 ? (byte) 255 : (byte) 0;
-                index += 4;
-            }
-        }
-
-        bytes = rgba;
     }
 
     /**

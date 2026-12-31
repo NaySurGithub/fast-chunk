@@ -3,7 +3,7 @@ package com.hivemc.chunker.conversion.encoding.java.base.resolver.itemstack;
 import com.hivemc.chunker.conversion.encoding.base.Version;
 import com.hivemc.chunker.resolver.Resolver;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;

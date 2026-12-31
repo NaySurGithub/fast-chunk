@@ -37,7 +37,7 @@ import it.unimi.dsi.fastutil.Pair;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.*;
 import java.util.List;
 import java.util.stream.Collectors;

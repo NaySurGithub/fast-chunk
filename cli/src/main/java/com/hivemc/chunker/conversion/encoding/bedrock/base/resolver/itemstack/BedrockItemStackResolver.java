@@ -33,7 +33,7 @@ import com.hivemc.chunker.util.JsonTextUtil;
 import it.unimi.dsi.fastutil.Pair;
 import org.jetbrains.annotations.NotNull;
 
-import java.awt.*;
+import com.hivemc.chunker.util.Color;
 import java.util.*;
 import java.util.List;
 import java.util.stream.Collectors;

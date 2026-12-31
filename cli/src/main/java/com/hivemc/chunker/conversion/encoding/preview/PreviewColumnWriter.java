@@ -6,10 +6,9 @@ import com.hivemc.chunker.conversion.intermediate.column.ChunkerColumn;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.ChunkCoordPair;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.RegionCoordPair;
 import com.hivemc.chunker.conversion.intermediate.column.chunk.identifier.ChunkerBlockIdentifier;
+import com.hivemc.chunker.util.PngWriter;
 import it.unimi.dsi.fastutil.Pair;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.util.Map;
@@ -101,28 +100,23 @@ public class PreviewColumnWriter implements ColumnWriter {
         for (Map.Entry<RegionCoordPair, ConcurrentMap<ChunkCoordPair, int[]>> entry : chunkRGBA.entrySet()) {
             RegionCoordPair region = entry.getKey();
 
-            BufferedImage image = new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB);
+            int[] image = new int[512 * 512];
             for (Map.Entry<ChunkCoordPair, int[]> chunk : entry.getValue().entrySet()) {
                 // If the chunk isn't present, we don't need to write any data (as it should be transparent)
                 if (chunk.getValue().length == 0) continue;
 
-                // Copy pixels
-                image.setRGB(
-                        ((chunk.getKey().chunkX() & 31) << 4), // Place our chunk inside the region (512x512)
-                        ((chunk.getKey().chunkZ() & 31) << 4),
-                        16, // Each chunk is 16x16
-                        16,
-                        chunk.getValue(), // ARGB array
-                        0, // Starts from the initial value
-                        16 // Size of each Y
-                );
+                // Copy the rows of our chunk inside the region (512x512)
+                int start = ((chunk.getKey().chunkZ() & 31) << 13) | ((chunk.getKey().chunkX() & 31) << 4);
+                for (int row = 0; row < 16; row++) {
+                    System.arraycopy(chunk.getValue(), row * 16, image, start + row * 512, 16);
+                }
             }
 
             String name = worldData.dimension.getIdentifier().replace(":", "_");
             // Write the region PNG
             File outputFile = new File(outputFolder, name + "." + region.regionX() + "." + region.regionZ() + ".png");
             try {
-                ImageIO.write(image, "png", outputFile);
+                PngWriter.write(outputFile, 512, 512, image);
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }

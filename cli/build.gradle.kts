@@ -228,3 +228,33 @@ tasks.jpackage {
         }
     }
 }
+
+// Compile the engine to a program which does not need a Java runtime.
+// The metadata lists the classes used through reflection, see native/tests/engine_parity.py to refresh it.
+val nativeEngineDirectory = layout.buildDirectory.dir("libs/packaged/chunker-cli")
+tasks.register<Exec>("nativeEngine") {
+    group = "build"
+    description = "Compile the engine with GraalVM Native Image, found through GRAALVM_HOME"
+    dependsOn(tasks.shadowJar)
+    val metadata = layout.projectDirectory.dir("src/native-image")
+    inputs.file(tasks.shadowJar.flatMap { it.archiveFile })
+    inputs.dir(metadata)
+    outputs.dir(nativeEngineDirectory)
+
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    doFirst {
+        val home = System.getenv("GRAALVM_HOME") ?: throw GradleException("Set GRAALVM_HOME to a GraalVM 25 installation")
+        val output = nativeEngineDirectory.get().asFile
+        delete(layout.buildDirectory.dir("libs/packaged"))
+        output.mkdirs()
+        commandLine(
+            file(home).resolve("bin").resolve(if (windows) "native-image.cmd" else "native-image").absolutePath,
+            "--no-fallback", "-O3",
+            "-march=compatibility", // Run on every 64-bit processor
+            "--sun-misc-unsafe-memory-access=allow", // LevelDB releases its mapped files through it
+            "-H:ConfigurationFileDirectories=" + metadata.asFile.absolutePath,
+            "-jar", tasks.shadowJar.get().archiveFile.get().asFile.absolutePath,
+            "-o", output.resolve("chunker-cli").absolutePath
+        )
+    }
+}
