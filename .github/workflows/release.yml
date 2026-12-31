@@ -128,7 +128,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.profiles.outputs.version }}
-      PLATFORM: ${{ matrix.platform }}
+      # The Microsoft build tools replace a variable named PLATFORM.
+      PACKAGE_PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -200,7 +201,7 @@ jobs:
             if [[ "$RUNNER_OS" == Windows ]]; then targets="--win dir portable"; fi
             npm exec -- electron-builder $targets --publish never
           )
-          python -u native/tests/package_desktop.py --version "$VERSION" --platform "$PLATFORM"
+          python -u native/tests/package_desktop.py --version "$VERSION" --platform "$PACKAGE_PLATFORM"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -212,7 +213,7 @@ jobs:
 
       - name: Verify and archive the portable CLI package
         shell: bash
-        run: python -u native/tests/package_release.py --version "$VERSION" --platform "$PLATFORM"
+        run: python -u native/tests/package_release.py --version "$VERSION" --platform "$PACKAGE_PLATFORM"
 
       - uses: actions/upload-artifact@v7
         with:
