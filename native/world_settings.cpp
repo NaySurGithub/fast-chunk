@@ -12,12 +12,14 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -309,9 +311,18 @@ std::string shortest(Number value) {
 template <typename Number>
 std::optional<Number> parse(std::string_view text) {
     if (text.starts_with('+')) text.remove_prefix(1);
+    if (text.empty()) return std::nullopt;
     Number value;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    return error == std::errc{} && end == text.data() + text.size() && !text.empty() ? std::optional(value) : std::nullopt;
+    if constexpr (std::is_floating_point_v<Number>) {
+        // Some supported compilers cannot read decimals with from_chars yet.
+        std::istringstream input{std::string(text)};
+        input.imbue(std::locale::classic());
+        input >> std::noskipws >> value;
+        return input && input.peek() == std::istringstream::traits_type::eof() ? std::optional(value) : std::nullopt;
+    } else {
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        return error == std::errc{} && end == text.data() + text.size() ? std::optional(value) : std::nullopt;
+    }
 }
 
 template <typename Integer>

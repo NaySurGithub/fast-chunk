@@ -73,13 +73,13 @@ def main():
     name = f"fast-chunk-{args.version}-{args.platform}"
     if windows:
         archive = artifacts / f"{name}.zip"
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as output:
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
             for path in sorted(stage.rglob("*")):
                 if path.is_file():
                     output.write(path, name + "/" + path.relative_to(stage).as_posix())
     else:
         archive = artifacts / f"{name}.tar.gz"
-        with tarfile.open(archive, "w:gz", compresslevel=1) as output:
+        with tarfile.open(archive, "w:gz", compresslevel=6) as output:
             output.add(stage, arcname=name)
 
     with archive.open("rb") as stream:
