@@ -3,6 +3,7 @@
 #include "bedrock_level.h"
 #include "java_bedrock_terrain.h"
 #include "java_text.h"
+#include "world_preview.h"
 #include "world_version.h"
 #include "portable_cli.h"
 #include "profile_pack.h"
@@ -274,6 +275,14 @@ int main(int argc, char** argv) {
             fast_chunk::verifyProfiles(argv[2], argv[3]);
             return 0;
         }
+        if (argc == 4 && fs::path(argv[1]) == "preview") {
+            fast_chunk::writeWorldPreview(argv[2], argv[3], std::cout);
+            return 0;
+        }
+        if (argc == 4 && fs::path(argv[1]) == "settings") {
+            fast_chunk::writeWorldSettings(argv[2], argv[3]);
+            return 0;
+        }
         if (argc == 4 && fs::path(argv[1]) == "schematic") {
             const auto height = fast_chunk::writeSchematicWorld(argv[2], argv[3]);
             std::cout << "{\"height\":" << height << "}\n";
@@ -323,6 +332,7 @@ int main(int argc, char** argv) {
         }
         std::cerr << "Usage: fast-chunk-native <extract|pack> <input> <output> or detect <level.dat>\n"
                      "       fast-chunk-native pack-profiles <generated tables> <output> [fast]\n"
+                     "       fast-chunk-native <preview|settings> <Java world> <output>\n"
                      "       fast-chunk-native schematic <file.schem|file.schematic> <Java world>\n"
                      "       fast-chunk-native anvil-chunk <region.mca> <x> <z>\n"
                      "       fast-chunk-native java-bedrock-terrain <region.mca|world> <terrain-mappings>\n"

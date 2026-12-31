@@ -18,6 +18,6 @@ struct JavaRelease {
 // The newest supported release up to a DataVersion, which may belong to a snapshot.
 JavaRelease nearestJavaRelease(std::int32_t dataVersion);
 bool isKnownJavaDataVersion(std::int32_t dataVersion);
-std::optional<std::string> detectJavaRelease(const std::filesystem::path& level);
+std::optional<JavaRelease> detectJavaVersion(const std::filesystem::path& level);
 
 }

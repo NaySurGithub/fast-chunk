@@ -152,11 +152,11 @@ std::shared_ptr<const ConversionProfile> findBedrockProfile(const std::filesyste
     std::string target = "1.";
     for (const auto digit : format) target.push_back(digit == '_' ? '.' : digit);
     if (format.find('_') == format.npos) target += ".0";
-    const auto source = detectJavaRelease(input / "level.dat");
+    const auto source = detectJavaVersion(input / "level.dat");
     if (!source) return nullptr;
     // The packaged programs hold a single file, while tests use freshly generated tables.
-    if (std::filesystem::is_regular_file(profiles)) return ProfilePack::open(profiles)->find(*source, target);
-    const auto directory = profiles / ("java-" + *source + "-bedrock-" + target);
+    if (std::filesystem::is_regular_file(profiles)) return ProfilePack::open(profiles)->find(source->name, target);
+    const auto directory = profiles / ("java-" + source->name + "-bedrock-" + target);
     const auto profile = profileFromFiles(directory / "terrain.fcb", directory / "level.nbt");
     return profile->has(ProfileTable::terrain) && profile->has(ProfileTable::level) ? profile : nullptr;
 }

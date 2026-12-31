@@ -387,6 +387,13 @@ time and included in the desktop resources. Dimension remapping, custom
 dimensions, biome remapping, pruning, and supported world settings use the same
 path from the desktop settings.
 
+The world settings and the map preview of Java worlds and schematics also come
+from the C++ converter, so converting them to Bedrock does not start Java unless
+the converter meets something it does not support. `native/tests/preview_parity.py`
+compares both with Chunker, down to every pixel, for each Java release since 1.18,
+the older integration worlds and numeric worlds from 1.8.8 and 1.12.2.
+Bedrock worlds still use the compatibility engine for these steps.
+
 For a local app bundle, build the CLI and conversion tables with
 `./gradlew :cli:jpackage :app:buildConversionTables` from the repository root, then run `npm run build --prefix ui` and
 `npm run package --prefix electron` from `app`. The macOS development bundle

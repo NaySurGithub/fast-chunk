@@ -63,7 +63,7 @@ std::string releaseName(const Version& version) {
     return release;
 }
 
-Version javaVersion(Bytes input) {
+const JavaVersion& javaVersion(Bytes input) {
     const auto raw = decodeJava(JavaCompression::gzip, input, maxLevelData);
     auto level = Tag::root(raw, std::endian::big);
     if (const auto lowercase = level.child("data", Type::compound)) {
@@ -73,11 +73,9 @@ Version javaVersion(Bytes input) {
     }
 
     if (const auto version = level.child("Version", Type::compound)) {
-        if (const auto id = version->child("Id", Type::integer)) {
-            return nearestJavaVersion(id->asInt()).version;
-        }
+        if (const auto id = version->child("Id", Type::integer)) return nearestJavaVersion(id->asInt());
     } else if (const auto anvil = level.child("version", Type::integer); anvil && anvil->asInt() == 19133) {
-        return javaVersions[0].version;
+        return javaVersions[0];
     }
     throw std::runtime_error("No supported Anvil version");
 }
@@ -129,7 +127,7 @@ bool detectWorldVersion(const std::filesystem::path& level, std::ostream& output
         const auto data = readLevel(level);
         if (data.size() >= 2 && data[0] == 0x1F && data[1] == 0x8B) {
             edition = Edition::java;
-            version = javaVersion(data);
+            version = javaVersion(data).version;
         } else {
             edition = Edition::bedrock;
             version = bedrockVersion(data);
@@ -165,11 +163,12 @@ bool isKnownJavaDataVersion(std::int32_t dataVersion) {
     return std::ranges::binary_search(javaVersions, dataVersion, {}, &JavaVersion::dataVersion);
 }
 
-std::optional<std::string> detectJavaRelease(const std::filesystem::path& level) {
+std::optional<JavaRelease> detectJavaVersion(const std::filesystem::path& level) {
     try {
         const auto data = readLevel(level);
         if (data.size() < 2 || data[0] != 0x1F || data[1] != 0x8B) return std::nullopt;
-        return releaseName(javaVersion(data));
+        const auto& [id, version] = javaVersion(data);
+        return JavaRelease{id, releaseName(version)};
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }

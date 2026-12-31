@@ -51,6 +51,16 @@ export async function extractZip(inputPath, outputPath, progressCallback, signal
     }
 }
 
+// Write data.json with the settings and dimensions of a Java world.
+export async function writeWorldSettings(worldPath, outputPath, signal) {
+    await runNative(["settings", worldPath, outputPath], signal);
+}
+
+// Draw the map of a Java world.
+export async function writeWorldPreview(worldPath, outputPath, progressCallback, signal) {
+    await runNative(["preview", worldPath, outputPath], signal, line => progressCallback(Number(line) / 100));
+}
+
 // Unpack a .schem or .schematic file into a Java world directory.
 export async function unpackSchematic(inputPath, worldPath, signal) {
     let output;

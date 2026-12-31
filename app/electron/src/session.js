@@ -5,7 +5,7 @@ import {app} from "electron"
 import path from "path"
 import fs from "fs-extra"
 import {copyRecursive, countFiles, detectArchiveType, extractTar} from "./util.js";
-import {canConvertNative, convertNative, detectWorldVersion, extractZip, unpackSchematic, zipRecursive} from "./native.js";
+import {canConvertNative, convertNative, detectWorldVersion, extractZip, unpackSchematic, writeWorldPreview, writeWorldSettings, zipRecursive} from "./native.js";
 import {download} from "electron-dl";
 import log from "electron-log";
 
@@ -20,6 +20,7 @@ export class Session {
     _nativeTasks = new Set();
     _nativeConversion = null;
     _schematic = null;
+    _nativeInput = false;
 
     // Paths
     _sessionPath = null;
@@ -451,6 +452,7 @@ export class Session {
         let pathStat;
         let archiveType;
         this._schematic = null;
+        this._nativeInput = false;
         let isSchematic = false;
         try {
             pathStat = await fs.stat(inputPath);
@@ -639,6 +641,7 @@ export class Session {
             const version = await this.runNativeOperation(signal =>
                 detectWorldVersion(path.join(worldInputPath, "level.dat"), signal));
             if (version) {
+                this._nativeInput = version.input.id.startsWith("JAVA");
                 this.sendMessage(versionResponse(version));
                 return;
             }
@@ -661,18 +664,7 @@ export class Session {
         // Make the directory for output
         await fs.mkdir(settingsOutputPath);
 
-        let request = {
-            type: "settings",
-            requestId: requestId,
-            anonymousId: this._sessionID,
-            inputPath: worldInputPath,
-            outputPath: settingsOutputPath
-        }
-
-        // Send the generate settings request
-        this.sendToProcess(request, async (response) => {
-            if (response.type !== "response") return response; // Forward errors
-
+        const finish = async (response) => {
             let data = await fs.readFile(path.join(settingsOutputPath, "data.json"));
             Object.assign(response.output, JSON.parse(data.toString()));
 
@@ -682,7 +674,37 @@ export class Session {
             // Only provide dimension names for dimensions
             response.output.dimensions = Object.keys(response.output.dimensions);
             return response;
-        });
+        };
+        if (await this.runNativeStep(requestId, finish, signal =>
+            writeWorldSettings(worldInputPath, settingsOutputPath, signal))) return;
+
+        let request = {
+            type: "settings",
+            requestId: requestId,
+            anonymousId: this._sessionID,
+            inputPath: worldInputPath,
+            outputPath: settingsOutputPath
+        }
+
+        // Send the generate settings request
+        this.sendToProcess(request, async (response) =>
+            response.type === "response" ? await finish(response) : response); // Forward errors
+    }
+
+    // Run a step for a Java world without the compatibility engine. Returns false if that engine has to do it.
+    async runNativeStep(requestId, finish, operation) {
+        if (!this._nativeInput) return false;
+        let response;
+        try {
+            await this.runNativeOperation(operation);
+            response = await finish({type: "response", requestId, output: {}});
+        } catch (e) {
+            if (!this._connected) return true;
+            log.info("The compatibility engine will read this world", e.message);
+            return false;
+        }
+        this.sendMessage(response);
+        return true;
     }
 
     async generatePreview(requestId) {
@@ -695,6 +717,14 @@ export class Session {
         // Make the directory for output
         await fs.mkdir(previewOutputPath);
 
+        const finish = async (response) => {
+            // Use the base64 of the map.bin for output
+            response.output = (await fs.readFile(path.join(previewOutputPath, "map.bin"))).toString("base64");
+            return response;
+        };
+        if (await this.runNativeStep(requestId, finish, signal => writeWorldPreview(worldInputPath, previewOutputPath,
+            percentage => this.sendMessage({requestId, type: "progress", percentage, continue: true}), signal))) return;
+
         // Process request
         let request = {
             type: "preview",
@@ -705,12 +735,7 @@ export class Session {
         }
 
         // Send the preview request
-        this.sendToProcess(request, async (response) => {
-            // Use the base64 of the map.bin for output
-            response.output = (await fs.readFile(path.join(previewOutputPath, "map.bin"))).toString("base64");
-
-            return response;
-        });
+        this.sendToProcess(request, finish);
     }
 
     async convertWorld(outputType, requestId, data) {

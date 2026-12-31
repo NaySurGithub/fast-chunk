@@ -23,6 +23,8 @@ const hook = registerHooks({
             case "./native.js":
                 return dataModule(`
                     export {canConvertNative, detectWorldVersion, extractZip} from ${JSON.stringify(new URL("../src/native.js", import.meta.url).href)};
+                    export const writeWorldSettings = (...args) => ${stateAccess}.writeWorldSettings(...args);
+                    export const writeWorldPreview = (...args) => ${stateAccess}.writeWorldPreview(...args);
                     export const unpackSchematic = (...args) => ${stateAccess}.unpackSchematic(...args);
                     export const convertNative = (...args) => ${stateAccess}.convertNative(...args);
                     export const zipRecursive = (...args) => ${stateAccess}.zipRecursive(...args);
@@ -89,6 +91,32 @@ for (const name of ["My build.SCHEM", "Old build.schematic"]) test(`the desktop 
         assert.match(messages.at(-1).error, /300 blocks high/);
     }
     assert.equal(java.length, 4);
+    await session.close();
+});
+
+test("a Java world gets its settings and preview without starting Java", async () => {
+    const {session, messages, java} = createSession("native-steps");
+    session._nativeInput = true;
+    state.writeWorldSettings = async (_world, output) => writeFile(join(output, "data.json"),
+        '{"maps":[],"dimensions":{"minecraft:overworld":[[0,0]]},"settings":{"Misc":[]}}');
+    state.writeWorldPreview = async (_world, output, progress) => {
+        progress(0.5);
+        await writeFile(join(output, "map.bin"), "map");
+    };
+    await session.generateSettings("settings");
+    await session.generatePreview("preview");
+    assert.deepEqual(java, []);
+    assert.deepEqual(messages, [
+        {type: "response", requestId: "settings", output: {maps: [], dimensions: ["minecraft:overworld"], settings: {Misc: []}}},
+        {requestId: "preview", type: "progress", percentage: 0.5, continue: true},
+        {type: "response", requestId: "preview", output: Buffer.from("map").toString("base64")}
+    ]);
+
+    state.writeWorldPreview = async () => {
+        throw new Error("Unsupported");
+    };
+    await session.generatePreview("fallback");
+    assert.equal(java[0].request.type, "preview");
     await session.close();
 });
 

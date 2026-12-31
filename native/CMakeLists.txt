@@ -87,7 +87,7 @@ list(SORT state_names)
 list(JOIN state_names "\n" state_names)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vanilla_block_state_names.inc" CONTENT "${state_names}\n" @ONLY)
 
-add_executable(fast-chunk-native anvil.cpp archive.cpp bedrock_database.cpp bedrock_block_states.cpp bedrock_level.cpp compression.cpp java_bedrock_terrain.cpp java_text.cpp nbt.cpp portable_cli.cpp profile_pack.cpp schematic.cpp world_version.cpp)
+add_executable(fast-chunk-native anvil.cpp archive.cpp bedrock_database.cpp bedrock_block_states.cpp bedrock_level.cpp compression.cpp java_bedrock_terrain.cpp java_chunk.cpp java_text.cpp nbt.cpp portable_cli.cpp profile_pack.cpp schematic.cpp world_preview.cpp world_settings.cpp world_version.cpp)
 set(FAST_CHUNK_VERSION "dev" CACHE STRING "Fast-chunk CLI version")
 target_compile_definitions(fast-chunk-native PRIVATE FAST_CHUNK_VERSION="${FAST_CHUNK_VERSION}")
 target_compile_features(fast-chunk-native PRIVATE cxx_std_20)
